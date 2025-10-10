@@ -2216,6 +2216,10 @@ def generate_xmltv(data_list: List[Dict[str, Any]], output_file: str, xmltv_time
         title_elem = lxml.etree.SubElement(programme_elem, 'title')
         title_elem.text = item['title']
 
+        if item.get('original_title'):
+            original_title_elem = lxml.etree.SubElement(programme_elem, 'title', lang='vo')     # In this case, "lang='vo'" means "Version Original"
+            original_title_elem.text = item['original_title']
+
         if item.get('subtitle') is not None:
             subtitle_elem = lxml.etree.SubElement(programme_elem, 'sub-title')
             subtitle_elem.text = item['subtitle']

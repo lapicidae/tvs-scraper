@@ -40,17 +40,32 @@
                 <xsl:value-of select="substring(@start, 1, 14)"/>
             </xsl:attribute>
 
+            <!-- Variables -->
+            <xsl:variable name="main_title">
+                <xsl:value-of select="normalize-space(title[not(@lang) or @lang != 'vo'])"/>
+            </xsl:variable>
+            <xsl:variable name="vo_title">
+                <xsl:value-of select="normalize-space(title[@lang='vo'])"/>
+            </xsl:variable>
+
             <!-- Programme title -->
             <title>
-                <xsl:value-of select="title"/>
+                <xsl:value-of select="$main_title"/>
             </title>
 
-            <!-- Sub-title mapped to shorttext -->
-            <xsl:if test="sub-title != ''">
-                <shorttext>
-                    <xsl:value-of select="sub-title"/>
-                </shorttext>
-            </xsl:if>
+            <!-- shorttext mapping prioritizes sub-title, falls back to unique "title[@lang='vo']" if the main title is distinct -->
+            <xsl:choose>
+                <xsl:when test="sub-title != ''">
+                    <shorttext>
+                        <xsl:value-of select="sub-title"/>
+                    </shorttext>
+                </xsl:when>
+                <xsl:when test="$vo_title != '' and $vo_title != $main_title">
+                    <shorttext>
+                        <xsl:value-of select="$vo_title"/>
+                    </shorttext>
+                </xsl:when>
+            </xsl:choose>
 
             <!-- Short description and long description based on the length of the <desc> elements -->
             <xsl:variable name="desc1-cleaned">
