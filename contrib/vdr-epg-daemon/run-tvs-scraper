@@ -36,65 +36,112 @@ syslogIdent="${syslogIdent:-"tvs-scraper"}"
 tvsScraperPath="${tvsScraperPath:-"/usr/local/bin/tvs-scraper"}"
 xmltvTLD="${xmltvTLD:-"tvs"}"
 
-declare -a extraArgs
+if ! declare -p extraArgs &>/dev/null; then
+	declare -a extraArgs=()
+fi
 
-# Joins array elements with a separator
+#######################################
+# Joins arguments with a delimiter string.
+# Globals:
+#   None
+# Arguments:
+#   $1 - Separator string
+#   $@ - Elements to join
+# Outputs:
+#   Writes the joined string to stdout.
+#######################################
 join() {
 	local IFS="$1"
 	shift
 	if [[ "$#" -gt 0 ]]; then
 		printf '%s' "$1"
 		shift
+		local arg
 		for arg in "$@"; do
-			printf '%s%s' "$IFS" "$arg"
+			printf '%s%s' "${IFS}" "${arg}"
 		done
 	fi
 }
 
-# Function to print messages, optionally to syslog, with dynamic priority
-# Usage: log_message 'ERROR: Something went wrong" >&2
-# Usage: log_message 'INFO: Processing data"
+#######################################
+# Prints a message to stdout or forwards it to syslog with derived priority.
+# Usage:
+#   log_message 'ERROR: Something went wrong' >&2
+#   log_message 'INFO: Processing %s' 'data'
+# Globals:
+#   syslogEnable
+#   syslogIdent
+# Arguments:
+#   $1 - Message template (supports '%s' placeholders)
+#   $@ - Optional replacement arguments for '%s'
+# Outputs:
+#   Writes formatted message to stdout or syslog.
+#######################################
 log_message() {
-	local input="$1"; shift
-	local msg="$input"
+	local input="$1"
+	shift
+	local msg="${input}"
 	local syslogPrio
+	local arg
 
 	for arg in "$@"; do
-		msg="${msg/\%s/$arg}"
+		msg="${msg/\%s/${arg}}"
 	done
 
 	# Determine syslog priority based on the lowercase message content
 	local msgLower="${msg,,}"
 
-	if [[ "$msgLower" =~ ^(error|crit|fatal): ]]; then
+	if [[ "${msgLower}" =~ ^(error|crit|fatal): ]]; then
 		syslogPrio='user.err'
-	elif [[ "$msgLower" =~ ^(warning): ]]; then
+	elif [[ "${msgLower}" =~ ^(warning): ]]; then
 		syslogPrio='user.warning'
-	elif [[ "$msgLower" =~ ^(info): ]]; then
+	elif [[ "${msgLower}" =~ ^(info): ]]; then
 		syslogPrio='user.info'
 	else
 		syslogPrio='user.notice'
 	fi
 
-	if [[ "$syslogEnable" == true ]]; then
-		logger -t "$syslogIdent" -p "$syslogPrio" "$msg"
+	if [[ "${syslogEnable}" == true ]]; then
+		logger -t "${syslogIdent}" -p "${syslogPrio}" "${msg}"
 	else
-		printf '%s\n' "$msg"
+		printf '%s\n' "${msg}"
 	fi
 }
 
-# config file
+#######################################
+# Reads the last matching key value from epgd.conf.
+# Globals:
+#   epgdConf
+# Arguments:
+#   $1 - Configuration key name (regex-escaped literal)
+#   $2 - Optional value regex group (default: ".*")
+# Outputs:
+#   Writes the extracted value to stdout (empty if not found).
+#######################################
+get_epgd_conf_value() {
+	local key="$1"
+	local valuePattern="${2:-.*}"
+	local match=""
+
+	if match="$(grep -E "^[[:space:]]*${key}[[:space:]]*=" "${epgdConf}")"; then
+		printf '%s\n' "${match}" \
+			| sed -E "s/^[[:space:]]*${key}[[:space:]]*=[[:space:]]*(${valuePattern}).*$/\\1/" \
+			| tail -n 1
+	fi
+}
+
+# Config file
 runTVSconfigFile="${runTVSconfigFile:-"/etc/epgd/run-tvs-scraper.conf"}"
 
-if [[ -r "$runTVSconfigFile" ]]; then
-	runTVSconfigFile="$(readlink -e "$runTVSconfigFile")"
+if [[ -r "${runTVSconfigFile}" ]]; then
+	runTVSconfigFile="$(readlink -e "${runTVSconfigFile}")"
 	# shellcheck source=/dev/null
-	source "$runTVSconfigFile"
-	log_message 'Configuration read from: %s' "$runTVSconfigFile"
+	source "${runTVSconfigFile}"
+	log_message 'Configuration read from: %s' "${runTVSconfigFile}"
 fi
 
 # Dummy mode
-if [[ "$dummyMode" == true ]]; then
+if [[ "${dummyMode}" == true ]]; then
 	log_message 'Dummy mode enabled... Exit now'
 	exit 0
 fi
@@ -102,104 +149,89 @@ fi
 # Store arguments to pass to the Python script
 extraScriptArgs=("$@")
 
-# Check if extraArgs array is set in the config file and append them.
-if declare -p extraArgs &>/dev/null; then
-  log_message 'Appending additional arguments from config file: %s' "$(join ' ' "${extraArgs[@]}")"
-  extraScriptArgs+=("${extraArgs[@]}")
+# Append extraArgs array if populated in the script header or config file
+if [[ "${#extraArgs[@]}" -gt 0 ]]; then
+	log_message 'Appending additional arguments from config file: %s' "$(join ' ' "${extraArgs[@]}")"
+	extraScriptArgs+=("${extraArgs[@]}")
 fi
 
 # Check config file
-if [[ ! -r "$epgdConf" ]]; then
-  log_message 'ERROR: Configuration file "%s" not found or unreadable.' "$epgdConf" >&2
-  exit 1
+if [[ ! -r "${epgdConf}" ]]; then
+	log_message 'ERROR: Configuration file "%s" not found or unreadable.' "${epgdConf}" >&2
+	exit 1
 fi
 
 # Determine outFile path
 # If outFile is already set (e.g., via initial config), use it.
-if [[ -z "$outFile" ]]; then
-	# If outFile is not set, try to extract 'xmltv.input' value from epgdConf
-	outFileConfValue=$(grep -E '^[[:space:]]*xmltv.input[[:space:]]*=' "$epgdConf" | \
-						sed -E 's/^[[:space:]]*xmltv.input[[:space:]]*=[[:space:]]*(.*)[[:space:]]*$/\1/' | \
-						tail -n 1) || true
-	outFile="${outFileConfValue:-"$cacheDir/tvs_xmltv.xml"}" # Fallback to default if not found in epgdConf
+if [[ -z "${outFile}" ]]; then
+	outFileConfValue="$(get_epgd_conf_value 'xmltv\.input' '.*' | sed -E 's/[[:space:]]+$//')"
+	outFile="${outFileConfValue:-"${cacheDir}/tvs_xmltv.xml"}" # Fallback to default if not found in epgdConf
 fi
 
-log_message 'Using output file: %s' "$outFile"
+log_message 'Using output file: %s' "${outFile}"
 
 # Check if output directory exists and is writable
 outputDir=$(dirname "${outFile}")
 
-if [[ ! -d "$outputDir" ]]; then
-	log_message 'WARNING: Output directory "%s" does not exist and is being created.' "$outputDir" >&2
-	mkdir -p "$outputDir"
-elif [[ ! -w "$outputDir" ]]; then
-	log_message 'ERROR: Output directory "%s" is not writable.' "$outputDir" >&2
+if [[ ! -d "${outputDir}" ]]; then
+	log_message 'WARNING: Output directory "%s" does not exist and is being created.' "${outputDir}" >&2
+	mkdir -p "${outputDir}"
+elif [[ ! -w "${outputDir}" ]]; then
+	log_message 'ERROR: Output directory "%s" is not writable.' "${outputDir}" >&2
 	exit 1
 fi
 
 # Check if output file exists and is writable, or if it can be created
-if [[ -f "$outFile" && ! -w "$outFile" ]]; then
-	log_message 'ERROR: Output file "%s" exists but is not writable.' "$outFile" >&2
+if [[ -f "${outFile}" && ! -w "${outFile}" ]]; then
+	log_message 'ERROR: Output file "%s" exists but is not writable.' "${outFile}" >&2
 	exit 1
 fi
 
 # Check if cache directory exists and is writable
-if [[ ! -d "$cacheDir" ]]; then
-	log_message 'WARNING: The cache directory "%s" does not exist and is being created.' "$cacheDir" >&2
-	mkdir -p "$cacheDir"
+if [[ ! -d "${cacheDir}" ]]; then
+	log_message 'WARNING: The cache directory "%s" does not exist and is being created.' "${cacheDir}" >&2
+	mkdir -p "${cacheDir}"
 fi
-if [[ ! -w "$cacheDir" ]]; then
-	log_message 'ERROR: Cache directory "%s" is not writable.' "$cacheDir" >&2
+if [[ ! -w "${cacheDir}" ]]; then
+	log_message 'ERROR: Cache directory "%s" is not writable.' "${cacheDir}" >&2
 	exit 1
 fi
 
 # Extract 'DaysInAdvance' value
 declare -i days
+confDaysInAdvance="$(get_epgd_conf_value 'DaysInAdvance' '[0-9]+')"
 
-confDaysInAdvance=$(grep -E '^[[:space:]]*DaysInAdvance[[:space:]]*=' "$epgdConf" | \
-				 	 sed -E 's/^[[:space:]]*DaysInAdvance[[:space:]]*=[[:space:]]*([0-9]+).*$/\1/' | \
-				 	 tail -n 1) || true
-
-if [[ -z "$confDaysInAdvance" || ! "$confDaysInAdvance" =~ ^[0-9]+$ ]]; then
+if [[ -z "${confDaysInAdvance}" || ! "${confDaysInAdvance}" =~ ^[0-9]+$ ]]; then
 	days=8
-	# log_message 'WARNING: DaysInAdvance in %s is not a valid number or not found. Using default of %s." "$epgdConf" "$days" >&2
 else
 	days=$((confDaysInAdvance + 1))
 fi
 
-log_message 'Days to Scrape: %s' "$days"
+log_message 'Days to Scrape: %s' "${days}"
 
 # Extract 'DaysToUpdate' value
 declare -i daysUpdate
+confDaysToUpdate="$(get_epgd_conf_value 'DaysToUpdate' '[0-9]+')"
 
-confDaysToUpdate=$(grep -E '^[[:space:]]*DaysToUpdate[[:space:]]*=' "$epgdConf" | \
-				 	 sed -E 's/^[[:space:]]*DaysToUpdate[[:space:]]*=[[:space:]]*([0-9]+).*$/\1/' | \
-				 	 tail -n 1) || true
-
-if [[ -z "$confDaysToUpdate" || ! "$confDaysToUpdate" =~ ^[0-9]+$ ]]; then
+if [[ -z "${confDaysToUpdate}" || ! "${confDaysToUpdate}" =~ ^[0-9]+$ ]]; then
 	daysUpdate=2
-	# log_message 'WARNING: DaysToUpdate in %s is not a valid number or not found. Using default of %s." "$epgdConf" "$daysUpdate" >&2
 else
-	daysUpdate="$confDaysToUpdate"
+	daysUpdate="${confDaysToUpdate}"
 fi
 
-log_message 'Days to Update: %s' "$daysUpdate"
+log_message 'Days to Update: %s' "${daysUpdate}"
 
 # Extract 'UpdateTime' value
 declare -i UpdateTime
+confUpdateTime="$(get_epgd_conf_value 'UpdateTime' '[0-9]+')"
 
-confUpdateTime=$(grep -E '^[[:space:]]*UpdateTime[[:space:]]*=' "$epgdConf" | \
-				  sed -E 's/^[[:space:]]*UpdateTime[[:space:]]*=[[:space:]]*([0-9]+).*$/\1/' | \
-				  tail -n 1) || true
-
-if [[ -z "$confUpdateTime" || ! "$confUpdateTime" =~ ^[0-9]+$ ]]; then
+if [[ -z "${confUpdateTime}" || ! "${confUpdateTime}" =~ ^[0-9]+$ ]]; then
 	UpdateTime=6
-	# log_message 'WARNING: UpdateTime in %s is not a valid number or not found. Using default of %s." "$epgdConf" "$UpdateTime" >&2
 else
-	UpdateTime="$confUpdateTime"
+	UpdateTime="${confUpdateTime}"
 fi
 
-log_message 'Using UpdateTime: %s' "$UpdateTime"
+log_message 'Using UpdateTime: %s' "${UpdateTime}"
 
 # Calculate minutes for find command
 declare -i UpdateTimeMinutes
@@ -208,37 +240,37 @@ UpdateTimeMinutes=$((UpdateTime * 60))
 # By default, we assume an update is NOT needed.
 updateNeeded=false
 
-if [[ "$alwaysUpdate" == true ]]; then
+if [[ "${alwaysUpdate}" == true ]]; then
 	log_message 'Update is enforced.'
 	updateNeeded=true
 else
 	# 1. Condition: Does the output file NOT exist? Then an update is needed.
-	if [[ ! -f "$outFile" ]]; then
-		log_message 'Output file "%s" does not exist. Update needed.' "$outFile"
+	if [[ ! -f "${outFile}" ]]; then
+		log_message 'Output file "%s" does not exist. Update needed.' "${outFile}"
 		updateNeeded=true
 	# 2. Condition: Does the output file exist, but is it older than 'UpdateTime' hours?
 	#    -mmin +X checks if the file is OLDER than X minutes.
-	elif [[ -n "$(find "$outFile" -mmin +"$UpdateTimeMinutes" -print -quit)" ]]; then
-		log_message '"%s" is older than %s hours. Update needed.' "$outFile" "$UpdateTime"
+	elif [[ -n "$(find "${outFile}" -mmin +"${UpdateTimeMinutes}" -print -quit)" ]]; then
+		log_message '"%s" is older than %s hours. Update needed.' "${outFile}" "${UpdateTime}"
 		updateNeeded=true
 	# 3. Condition: Is the mapping file newer than the output file?
 	#    This is important to react to mapping changes.
-	elif [[ "$chMap" -nt "$outFile" ]]; then
-		log_message 'Mapping file "%s" is newer than output file "%s". Update needed.' "$chMap" "$outFile"
+	elif [[ "${chMap}" -nt "${outFile}" ]]; then
+		log_message 'Mapping file "%s" is newer than output file "%s". Update needed.' "${chMap}" "${outFile}"
 		updateNeeded=true
 	else
 		# None of the conditions for an update are met.
-		log_message 'Output file "%s" is up-to-date and mapping unchanged. No update needed.' "$outFile"
+		log_message 'Output file "%s" is up-to-date and mapping unchanged. No update needed.' "${outFile}"
 	fi
 fi
 
 # Extract channel IDs
-if [[ ! -f "$chMap" ]]; then
-	log_message 'ERROR: Channel map file "%s" not found.' "$chMap" >&2
+if [[ ! -f "${chMap}" ]]; then
+	log_message 'ERROR: Channel map file "%s" not found.' "${chMap}" >&2
 	exit 1
 fi
 
-mapfile -t channelIDsArray < <(grep '^xmltv:' "$chMap" | sed -E "s/^xmltv:([^.]+)\\.${xmltvTLD}.*$/\\1/")
+mapfile -t channelIDsArray < <(grep '^xmltv:' "${chMap}" | sed -E "s/^xmltv:([^.]+)\\.${xmltvTLD}.*$/\\1/")
 
 # Join channel IDs with a comma
 joinedChannelIDs=""
@@ -247,8 +279,8 @@ if [[ "${#channelIDsArray[@]}" -gt 0 ]]; then
 fi
 
 # Execute tvs-scraper if an update is needed and channel IDs are found
-if [[ "$updateNeeded" == true ]]; then
-	if [[ -n "$joinedChannelIDs" ]]; then
+if [[ "${updateNeeded}" == true ]]; then
+	if [[ -n "${joinedChannelIDs}" ]]; then
 		log_message 'Executing tvs-scraper for IDs: %s' "${joinedChannelIDs}"
 		declare -a scraperArgs=(
 			--channel-ids "${joinedChannelIDs}"
@@ -259,13 +291,13 @@ if [[ "$updateNeeded" == true ]]; then
 			--cache-dir "${cacheDir}"
 			--log-level "${logLevel}"
 		)
-		if [[ "$syslogEnable" == true ]]; then
+		if [[ "${syslogEnable}" == true ]]; then
 			scraperArgs+=(--log-syslog --log-syslog-tag "${syslogIdent}")
 		fi
 		scraperArgs+=("${extraScriptArgs[@]}")
-		"$tvsScraperPath" "${scraperArgs[@]}"
+		"${tvsScraperPath}" "${scraperArgs[@]}"
 	else
-		log_message 'No XMLTV channel IDs found in "%s". tvs-scraper will not be executed.' "$chMap"
+		log_message 'No XMLTV channel IDs found in "%s". tvs-scraper will not be executed.' "${chMap}"
 	fi
 else
 	log_message 'Skipping tvs-scraper execution as no update is needed.'
