@@ -1036,16 +1036,18 @@ class TvsLeanScraper:
 
     def _build_request_headers(self, etag: str | None = None, last_modified: str | None = None) -> dict[str, str]:
         """
-        Builds the HTTP headers dictionary for a request.
+        Builds the conditional HTTP headers dictionary for a request.
+        The ``User-Agent`` header is injected inside ``_execute_http_request``
+        so in-memory ``lru_cache`` keys remain deterministic across calls.
 
         :param etag: The ETag from a previous response, for conditional GET.
-        :type etag: Optional[str]
+        :type etag: str | None
         :param last_modified: The Last-Modified header from a previous response, for conditional GET.
-        :type last_modified: Optional[str]
-        :returns: A dictionary of HTTP headers.
-        :rtype: Dict[str, str]
+        :type last_modified: str | None
+        :returns: A dictionary of conditional HTTP headers.
+        :rtype: dict[str, str]
         """
-        headers: dict[str, str] = {'User-Agent': random.choice(self.user_agents)}
+        headers: dict[str, str] = {}
         if etag:
             headers['If-None-Match'] = etag
         if last_modified:
@@ -1088,11 +1090,12 @@ class TvsLeanScraper:
                     time.sleep(sleep_time)
                 self.last_request_time = time.time()
 
+            request_headers: dict[str, str] = {'User-Agent': random.choice(self.user_agents), **headers}
             try:
                 if method == 'get':
-                    response: requests.Response = self.session.get(url, headers=headers, allow_redirects=allow_redirects, timeout=timeout)
+                    response: requests.Response = self.session.get(url, headers=request_headers, allow_redirects=allow_redirects, timeout=timeout)
                 elif method == 'head':
-                    response: requests.Response = self.session.head(url, headers=headers, allow_redirects=allow_redirects, timeout=timeout)
+                    response: requests.Response = self.session.head(url, headers=request_headers, allow_redirects=allow_redirects, timeout=timeout)
                 else:
                     logger.error(f"Unsupported HTTP method: {method}")
                     return None
@@ -1261,7 +1264,8 @@ class TvsLeanScraper:
         :returns: None
         :rtype: None
         """
-        temp_filepath: str = f"{filepath}.tmp.{os.getpid()}"
+        dirname, basename = os.path.split(filepath)
+        temp_filepath: str = os.path.join(dirname, f".{basename}.tmp.{os.getpid()}.{threading.get_ident()}")
         saved = False
         try:
             with open(temp_filepath, 'w+', encoding='utf-8') as f:
@@ -1411,69 +1415,6 @@ class TvsLeanScraper:
             sys.exit(1)
 
         return channels
-
-    def _load_daily_json_cache(self, channel_id: str, date: datetime.date) -> tuple[list[dict[str, Any]] | None, str | None, str | None, int | None, str | None, bool, str | None]:
-        """
-        Loads processed JSON data from the daily data cache, along with ETag, Last-Modified, Content-Length,
-        and the timezone it was cached with.
-        Checks if the data is fresh based on its internal timestamp and TTL.
-        Also deletes cache files for past days (if --keep-past-cache is not set) and for dates
-        beyond MAX_DAYS_TO_SCRAPE from the current date.
-
-        :param channel_id: The ID of the channel.
-        :type channel_id: str
-        :param date: The date of the schedule.
-        :type date: datetime.date
-        :returns: A tuple (data, etag, last_modified, content_length, cached_xmltv_timezone, is_fresh, cached_at_str).
-                  data is None if file not found or corrupted.
-                  is_fresh is True if the data is within TTL.
-                  cached_at_str is the original timestamp from the cache file.
-        :rtype: Tuple[Optional[List[Dict[str, Any]]], Optional[str], Optional[str], Optional[int], Optional[str], bool, Optional[str]]
-        """
-        if self.stop_event.is_set():
-            logger.debug(f"Stop event set. Aborting cache load for {channel_id} on {date.strftime('%Y-%m-%d')}.")
-            return None, None, None, None, None, False, None
-
-        filepath: str = self._get_cache_filepath('daily_schedule', channel_id=channel_id, date=date)
-
-        if not self.keep_past_cache and date < (datetime.now().date() - timedelta(days=1)):
-            logger.debug(f"Deleting stale cache file for past day {date.strftime('%Y-%m-%d')} for channel {channel_id} as --keep-past-cache is not set.")
-            try:
-                os.remove(filepath)
-            except OSError as e:
-                logger.error(f"Error deleting cache file {filepath}: {e}")
-            return None, None, None, None, None, False, None
-
-        max_relevant_date = datetime.now().date() + timedelta(days=MAX_DAYS_TO_SCRAPE - 1)
-        if date > max_relevant_date:
-            logger.debug(f"Deleting outdated cache file for {date.strftime('%Y-%m-%d')} for channel {channel_id} (beyond max relevant date).")
-            try:
-                os.remove(filepath)
-            except OSError as e:
-                logger.error(f"Error deleting cache file {filepath}: {e}")
-            return None, None, None, None, None, False, None
-
-        cached_content = self._load_json_with_lock(filepath)
-        if not cached_content:
-            return None, None, None, None, None, False, None
-
-        data: list[dict[str, Any]] | None = cached_content.get('data')
-        etag: str | None = cached_content.get('etag')
-        last_modified: str | None = cached_content.get('last_modified')
-        cached_at_str: str | None = cached_content.get('cached_at')
-        content_length: int | None = cached_content.get('content_length')
-        if content_length is None:
-            content_length = 0
-        cached_xmltv_timezone: str | None = cached_content.get('xmltv_timezone')
-
-        is_fresh: bool = self._is_cache_fresh(cached_at_str)
-
-        if is_fresh:
-            logger.debug(f"Loaded schedule for {channel_id} on {date.strftime('%Y-%m-%d')} from daily cache (fresh).")
-        else:
-            logger.debug(f"Daily cache for {channel_id} on {date.strftime('%Y-%m-%d')} is stale. Will attempt conditional fetch.")
-
-        return data, etag, last_modified, content_length, cached_xmltv_timezone, is_fresh, cached_at_str
 
     def _save_daily_json_cache(self, channel_id: str, date: datetime.date, data: list[dict[str, Any]], etag: str | None = None, last_modified: str | None = None, content_length: int | None = None, xmltv_timezone_used: str | None = None, cached_at_to_use: str | None = None) -> None:
         """
@@ -1707,7 +1648,6 @@ class TvsLeanScraper:
         """
         channel_name = channel_info['name']
         schedule_url = self._build_schedule_url(channel_info['url'], current_date)
-        should_save_cache = False
         new_etag = cached_etag
         new_last_modified = cached_last_modified
         fetched_content_length = cached_content_length
@@ -1735,15 +1675,27 @@ class TvsLeanScraper:
                         channel_info,
                         current_date,
                     )
+                    cached_by_link = {
+                        item['link']: item
+                        for item in (cached_data or [])
+                        if item.get('link')
+                    }
                     for item_data in items_for_day:
-                        item_data.update({
-                            'detail_etag': None,
-                            'detail_last_modified': None,
-                            'detail_content_length': None,
-                            'detail_cached_at': None,
-                            'image_check_final_url': None,
-                            'image_check_status': None,
-                        })
+                        prev_item = cached_by_link.get(item_data.get('link')) if item_data.get('link') else None
+                        if prev_item is not None:
+                            for key in self._DETAIL_DATA_TEMPLATE:
+                                if key in prev_item:
+                                    value = prev_item[key]
+                                    item_data[key] = value.copy() if isinstance(value, list) else value
+                        else:
+                            item_data.update({
+                                'detail_etag': None,
+                                'detail_last_modified': None,
+                                'detail_content_length': None,
+                                'detail_cached_at': None,
+                                'image_check_final_url': None,
+                                'image_check_status': None,
+                            })
                     return items_for_day, True, temp_new_etag, temp_new_last_modified, temp_content_length
 
                 if cached_data is not None:
@@ -1753,8 +1705,8 @@ class TvsLeanScraper:
                         if not self._is_cache_fresh(item_data.get('detail_cached_at')):
                             logger.debug(f"Detail cache for '{item_data.get('title', 'N/A')}' is stale. Forcing re-fetch.")
                             item_data['detail_cached_at'] = None
-                            should_save_cache = True
-                    return items_for_day, should_save_cache, new_etag, new_last_modified, fetched_content_length
+                    # Refresh daily cache timestamp so the next run won't revalidate immediately
+                    return items_for_day, True, new_etag, new_last_modified, fetched_content_length
 
                 logger.warning(f"Could not retrieve or parse program for {channel_name} on {date_str}. No data available. Retrying...")
             except KeyboardInterrupt:
@@ -2012,7 +1964,7 @@ class TvsLeanScraper:
         """
         for filename in os.listdir(channel_dir_path):
             filepath = os.path.join(channel_dir_path, filename)
-            if filename.startswith('.') and '.tmp.' in filename:
+            if '.tmp.' in filename:
                 self._remove_cache_file(filepath, 'orphaned temporary file')
                 continue
 
@@ -2051,7 +2003,7 @@ class TvsLeanScraper:
         for entry_name in os.listdir(self.processed_data_cache_base_dir):
             entry_path = os.path.join(self.processed_data_cache_base_dir, entry_name)
             if not os.path.isdir(entry_path):
-                if entry_name.startswith('.') and '.tmp.' in entry_name:
+                if '.tmp.' in entry_name:
                     self._remove_cache_file(entry_path, 'orphaned temporary file (top-level)')
                 continue
 

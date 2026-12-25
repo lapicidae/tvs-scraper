@@ -237,9 +237,7 @@ Die folgenden Methoden und Funktionen sind ebenfalls zentral für den Betrieb de
 
 * **`_get_channel_list` Methode:** Extrahiert die Liste der Kanäle und integriert sich mit dem dateibasierten Cache für Kanallistendaten.
 
-* **`_get_daily_cache_filepath` Methode:** Konstruiert den Dateipfad für den täglichen Zeitplan-JSON-Cache.
-
-* **`_load_daily_json_cache` Methode:** Lädt verarbeitete JSON-Daten aus dem täglichen Daten-Cache, zusammen mit ETag, Last-Modified, Content-Length und der Zeitzone, mit der es zwischengespeichert wurde. Prüft, ob die Daten basierend auf ihrem internen Zeitstempel und TTL frisch sind. Löscht auch Cache-Dateien für vergangene Tage (wenn `--cache-keep` nicht gesetzt ist) und für Daten, die über `MAX_DAYS_TO_SCRAPE` vom aktuellen Datum entfernt sind.
+* **`_get_cache_filepath` Methode:** Konstruiert den Dateipfad für Cache-Dateien (tägliche Zeitpläne und Kanalliste).
 
 * **`_save_daily_json_cache` Methode:** Speichert verarbeitete JSON-Daten im täglichen Daten-Cache, einschließlich HTTP-ETag-, Last-Modified-, Content-Length-Headern und der für die XMLTV-Zeitformatierung verwendeten Zeitzone.
 
