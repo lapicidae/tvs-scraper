@@ -13,8 +13,9 @@ Repository guidelines, invariants, and pitfalls for `lapicidae/tvs-scraper`.
 
 ## Repository Layout & Sync
 
-- **Layout:** `tvs-scraper` (standalone extensionless Python 3.11+ CLI scraper), `ruff.toml` (Ruff target-version config), `README.md` / `README.de.md` (main documentation), `contrib/vdr-epg-daemon/run-tvs-scraper` (extensionless `epgd` wrapper script), `contrib/vdr-epg-daemon/config/` (`run-tvs-scraper.conf.example`, `xmltv.xsl`, `xmltv-category.xml`), `contrib/vdr-epg-daemon/README.md` / `README.de.md`, `.github/workflows/release.yml` (versioning and release workflow).
+- **Layout:** `tvs-scraper` (standalone extensionless Python 3.11+ CLI scraper), `ruff.toml` (Ruff target-version config), `README.md` / `README.de.md` (main documentation), `contrib/vdr-epg-daemon/run-tvs-scraper` (extensionless `epgd` wrapper script), `contrib/vdr-epg-daemon/config/` (`run-tvs-scraper.conf.example`, `xmltv.xsl`, `xmltv-category.xml`), `contrib/vdr-epg-daemon/README.md` / `README.de.md`, `.github/workflows/ci.yml` (validation workflow), `.github/workflows/release.yml` (versioning and release workflow).
 - **Sync:** When adding, renaming, or changing CLI flags, defaults, config variables, or XMLTV/XSLT fields, keep `tvs-scraper`, `contrib/vdr-epg-daemon/run-tvs-scraper`, `contrib/vdr-epg-daemon/config/*`, and both English and German READMEs in sync.
+- **Versioning & releases:** Releases are driven by `v*.*` Git tags (pre-releases include a `-` suffix, e.g. `v1.6.0-rc.1`). Keep `__version__: str = "0.0.0-dev"` unchanged on `main` and preserve its exact assignment format (`__version__: str = "..."`), as `.github/workflows/release.yml` stamps it at release time.
 
 ## Python Style & PyDoc
 

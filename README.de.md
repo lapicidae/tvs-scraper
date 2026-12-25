@@ -90,6 +90,8 @@ Der Scraper wird über die Kommandozeile mit verschiedenen Argumenten gesteuert.
 
 ### Wichtige Optionen
 
+* `--version` / `-V`: Zeigt die Version des Skripts an und beendet das Skript.
+
 * `--list-channels`: Listet alle verfügbaren Kanal-IDs und deren Namen auf.
 
 * `--channel-ids <IDS>`: Eine kommagetrennte Liste von Kanal-IDs (z.B. `"ARD,ZDF"`). Wenn nicht angegeben, werden alle gefundenen Kanäle gescrapt.

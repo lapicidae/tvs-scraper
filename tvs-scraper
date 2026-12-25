@@ -42,6 +42,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 logger = logging.getLogger(__name__)
+__version__: str = "0.0.0-dev"
 
 DEFAULT_DAYS: int = 1
 DEFAULT_IMAGE_SIZE: str = "600"
@@ -2448,6 +2449,13 @@ Examples:
   Scrape program for today and output XMLTV with America/New_York timezone:
     tvs-scraper --xmltv-timezone "America/New_York"
 '''
+    )
+
+    parser.add_argument(
+        '-V', '--version',
+        action='version',
+        version=f'%(prog)s {__version__}',
+        help='Shows the script version and exits.'
     )
 
     parser.add_argument(

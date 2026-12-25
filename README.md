@@ -90,6 +90,8 @@ The scraper is controlled via the command line with various arguments.
 
 ### Important Options
 
+* `--version` / `-V`: Shows the script version and exits.
+
 * `--list-channels`: Lists all available channel IDs and their names.
 
 * `--channel-ids <IDS>`: A comma-separated list of channel IDs (e.g., `"ARD,ZDF"`). If not provided, all channels are scraped.

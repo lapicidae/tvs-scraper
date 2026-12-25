@@ -218,7 +218,7 @@ else
 		updateNeeded=true
 	# 2. Condition: Does the output file exist, but is it older than 'UpdateTime' hours?
 	#    -mmin +X checks if the file is OLDER than X minutes.
-	elif find "$outFile" -mmin +"$UpdateTimeMinutes" -print -quit | grep -q .; then
+	elif [[ -n "$(find "$outFile" -mmin +"$UpdateTimeMinutes" -print -quit)" ]]; then
 		log_message '"%s" is older than %s hours. Update needed.' "$outFile" "$UpdateTime"
 		updateNeeded=true
 	# 3. Condition: Is the mapping file newer than the output file?

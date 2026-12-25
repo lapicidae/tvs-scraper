@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Validate
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install validation tools
+        run: python3 -m pip install --upgrade ruff pyyaml lxml
+
+      - name: Check Python syntax and linting
+        run: |
+          python3 -m py_compile tvs-scraper
+          ruff check tvs-scraper
+
+      - name: Check shell script
+        run: |
+          bash -n contrib/vdr-epg-daemon/run-tvs-scraper
+          shellcheck -S warning contrib/vdr-epg-daemon/run-tvs-scraper
+
+      - name: Check XML and XSLT files
+        run: |
+          python3 -c "import lxml.etree as et; et.parse('contrib/vdr-epg-daemon/config/xmltv-category.xml'); et.XSLT(et.parse('contrib/vdr-epg-daemon/config/xmltv.xsl'))"
+
+      - name: Check workflow YAML files
+        run: |
+          python3 -c "import glob, yaml; [yaml.safe_load(open(f)) for f in glob.glob('.github/workflows/*.yml') + ['.github/dependabot.yml']]"

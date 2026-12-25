@@ -1,0 +1,143 @@
+# ====================================================================
+# GitHub Actions Workflow: Release
+# Purpose: Stamps __version__, validates tvs-scraper, builds a commit
+#          changelog, and publishes a GitHub Release on version tags.
+# ====================================================================
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*'
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Validate, Changelog, and Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Determine release metadata
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+
+          if [[ "$VERSION" == *-* ]]; then
+            IS_PRERELEASE="true"
+          else
+            IS_PRERELEASE="false"
+          fi
+
+          DISPLAY_DATE=$(date -u +'%Y-%m-%d %H:%M UTC')
+
+          {
+            echo "version=${VERSION}"
+            echo "is_prerelease=${IS_PRERELEASE}"
+            echo "display_date=${DISPLAY_DATE}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Stamp __version__ and validate artifact
+        shell: bash
+        env:
+          NEW_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 - <<'EOF'
+          import os
+          import re
+          from pathlib import Path
+
+          path = Path("tvs-scraper")
+          content = path.read_text(encoding="utf-8")
+          new_version = os.environ["NEW_VERSION"]
+          updated, count = re.subn(
+              r'^__version__: str = ".*"$',
+              f'__version__: str = "{new_version}"',
+              content,
+              count=1,
+              flags=re.MULTILINE,
+          )
+          if count != 1:
+              raise SystemExit(f"Expected 1 __version__ assignment, replaced {count}.")
+          path.write_text(updated, encoding="utf-8")
+          EOF
+
+          python3 -m py_compile tvs-scraper
+          grep -Fx "__version__: str = \"${NEW_VERSION}\"" tvs-scraper
+
+          sha256sum tvs-scraper > tvs-scraper.sha256
+
+      - name: Get Last Git Tag
+        id: get_last_tag
+        shell: bash
+        env:
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          ALL_TAGS=$(git tag --sort=-creatordate)
+          CURRENT_HEAD_TAG=$(git tag --points-at HEAD)
+
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            CANDIDATE_TAGS="$ALL_TAGS"
+          else
+            CANDIDATE_TAGS=$(printf "%s\n" "$ALL_TAGS" | grep -Evi -- '-(alpha|beta|rc|pre)' || true)
+          fi
+
+          if [ -n "$CURRENT_HEAD_TAG" ]; then
+            LAST_TAG=$(printf "%s\n" "$CANDIDATE_TAGS" | grep -v -F -x "$CURRENT_HEAD_TAG" | head -n 1 || true)
+          else
+            LAST_TAG=$(printf "%s\n" "$CANDIDATE_TAGS" | head -n 1 || true)
+          fi
+
+          if [ -z "$LAST_TAG" ]; then
+            LAST_TAG=$(git rev-list --max-parents=0 HEAD)
+          fi
+
+          printf "last_tag=%s\n" "$LAST_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Build Changelog
+        id: build_changelog
+        uses: mikepenz/release-changelog-builder-action@v6
+        with:
+          mode: "COMMIT"
+          fromTag: ${{ steps.get_last_tag.outputs.last_tag }}
+          toTag: ${{ github.sha }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          name: "Release v${{ steps.meta.outputs.version }}"
+          body: |
+            ### Release Information
+            - **Version:** `${{ steps.meta.outputs.version }}`
+            - **Tag:** `${{ github.ref_name }}`
+            - **Build Date:** ${{ steps.meta.outputs.display_date }}
+
+            ### Changelog
+            ${{ steps.build_changelog.outputs.changelog }}
+          draft: false
+          prerelease: ${{ steps.meta.outputs.is_prerelease == 'true' }}
+          files: |
+            tvs-scraper
+            tvs-scraper.sha256
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
