@@ -229,9 +229,7 @@ The following methods and functions are also central to the scraper's operation:
 
 * **`_get_channel_list` Method:** Extracts the list of channels and integrates with the file-based cache for channel list data.
 
-* **`_get_daily_cache_filepath` Method:** Constructs the file path for the daily schedule JSON cache.
-
-* **`_load_daily_json_cache` Method:** Loads processed JSON data from the daily data cache, along with ETag, Last-Modified, Content-Length, and the timezone it was cached with. Checks if the data is fresh based on its internal timestamp and TTL. Also deletes cache files for past days (if `--cache-keep` is not set) and for dates beyond `MAX_DAYS_TO_SCRAPE` from the current date.
+* **`_get_cache_filepath` Method:** Constructs the file path for cache files (daily schedules and channel list).
 
 * **`_save_daily_json_cache` Method:** Saves processed JSON data to the daily data cache, including HTTP ETag, Last-Modified, Content-Length headers, and the timezone used for XMLTV time formatting.
 
