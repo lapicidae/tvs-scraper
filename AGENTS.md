@@ -13,12 +13,12 @@ Repository guidelines, invariants, and pitfalls for `lapicidae/tvs-scraper`.
 
 ## Repository Layout & Sync
 
-- **Layout:** `tvs-scraper` (standalone extensionless Python 3.9+ CLI scraper), `README.md` / `README.de.md` (main documentation), `contrib/vdr-epg-daemon/run-tvs-scraper` (extensionless `epgd` wrapper script), `contrib/vdr-epg-daemon/config/` (`run-tvs-scraper.conf.example`, `xmltv.xsl`, `xmltv-category.xml`), `contrib/vdr-epg-daemon/README.md` / `README.de.md`, `.github/workflows/release.yml` (versioning and release workflow).
+- **Layout:** `tvs-scraper` (standalone extensionless Python 3.11+ CLI scraper), `ruff.toml` (Ruff target-version config), `README.md` / `README.de.md` (main documentation), `contrib/vdr-epg-daemon/run-tvs-scraper` (extensionless `epgd` wrapper script), `contrib/vdr-epg-daemon/config/` (`run-tvs-scraper.conf.example`, `xmltv.xsl`, `xmltv-category.xml`), `contrib/vdr-epg-daemon/README.md` / `README.de.md`, `.github/workflows/release.yml` (versioning and release workflow).
 - **Sync:** When adding, renaming, or changing CLI flags, defaults, config variables, or XMLTV/XSLT fields, keep `tvs-scraper`, `contrib/vdr-epg-daemon/run-tvs-scraper`, `contrib/vdr-epg-daemon/config/*`, and both English and German READMEs in sync.
 
 ## Python Style & PyDoc
 
-File: `tvs-scraper` (`#!/usr/bin/env python3`, Python 3.9+ for `zoneinfo`, standalone single-file script)
+File: `tvs-scraper` (`#!/usr/bin/env python3`, Python 3.11+ / Debian 12 LTS, standalone single-file script)
 
 - **Consistent PyDoc (mandatory):** Document every module, class, method, and function (including private `_helper` functions) using triple-quoted docstrings in English following the existing reST/Sphinx PyDoc format:
   ```python
@@ -33,9 +33,9 @@ File: `tvs-scraper` (`#!/usr/bin/env python3`, Python 3.9+ for `zoneinfo`, stand
   """
   ```
   Always update docstrings alongside signature or behavior changes; never leave undocumented or stale functions.
-- **Type hints & constants:** Maintain Python 3.9+-compatible type annotations (`typing.List`, `Dict`, `Optional`, `Any`, `Tuple`) on function signatures and module-level `UPPER_SNAKE_CASE` constants.
+- **Type hints & constants:** Maintain Python 3.11+-compatible built-in type annotations (`list`, `dict`, `tuple`, `X | None`, `typing.Any`, `typing.ClassVar`) on function signatures and module-level `UPPER_SNAKE_CASE` constants.
 - **XML safety & concurrency:** Sanitize all XMLTV text content via `_sanitize_xml_string` before emitting XML. Preserve `portalocker` file locking and thread-safe rate limiting/caching (`threading.Lock` / `threading.Semaphore`) in `TvsLeanScraper`.
-- **Dependencies:** Stick to `requests`, `lxml`, `cssselect`, `portalocker`, `platformdirs`, and the Python 3.9+ standard library unless explicitly approved.
+- **Dependencies:** Stick to `requests`, `lxml`, `cssselect`, `portalocker`, `platformdirs`, and the Python 3.11+ standard library unless explicitly approved.
 
 ## XMLTV & XSLT Mapping
 

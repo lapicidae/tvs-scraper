@@ -81,3 +81,12 @@ $RECYCLE.BIN/
 # trace-mcp (local config and state)
 .trace-mcp/
 .trace-mcp.json
+
+# =========================
+# Python
+# =========================
+
+# Byte-compiled / cache files
+__pycache__/
+*.py[cod]
+.ruff_cache/

@@ -28,7 +28,7 @@ This Python-based scraper is designed to extract EPG (Electronic Program Guide) 
 
 ### Dependencies
 
-The scraper primarily uses `lxml` for efficient HTML parsing and `cssselect` for CSS selector support. For file access with locks, `portalocker` is used. For determining the correct user-specific cache directory across different operating systems, the `platformdirs` library is utilized. Timezone information is handled via the standard `zoneinfo` module (available from Python 3.9+).  
+The scraper primarily uses `lxml` for efficient HTML parsing and `cssselect` for CSS selector support. For file access with locks, `portalocker` is used. For determining the correct user-specific cache directory across different operating systems, the `platformdirs` library is utilized. Timezone information is handled via the standard `zoneinfo` module (requires Python 3.11+).  
 It requires the following Python libraries:
 
 * `cssselect`
