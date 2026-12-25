@@ -129,7 +129,6 @@ jobs:
           body: |
             ### Release Information
             - **Version:** `${{ steps.meta.outputs.version }}`
-            - **Tag:** `${{ github.ref_name }}`
             - **Build Date:** ${{ steps.meta.outputs.display_date }}
 
             ### Changelog
