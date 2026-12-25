@@ -1,3 +1,47 @@
+# =========================
+# Operating System Files
+# =========================
+
+# Linux
+# =========================
+
+# Backup files created by editors/tools
+*~
+
+# temporary files which can be created if a process still has a handle open of a deleted file
+.fuse_hidden*
+
+# KDE directory preferences
+.directory
+
+# Linux trash folder which might appear on any partition or disk
+.Trash-*
+
+# macOS
+# =========================
+
+# General
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Thumbnails
+._*
+
+# Files that might appear on external disk
+.Spotlight-V100
+.Trashes
+
+# Directories potentially created on remote AFP share
+.AppleDB
+.AppleDesktop
+Network Trash Folder
+Temporary Items
+.apdisk
+
+# Windows
+# =========================
+
 # Windows image file caches
 Thumbs.db
 ehthumbs.db
@@ -17,48 +61,23 @@ $RECYCLE.BIN/
 # Windows shortcuts
 *.lnk
 
+# =========================
+# Editors & IDEs
+# =========================
+
 # Visual Studio Code workspace
 *.code-workspace
-
-# =========================
-# Operating System Files
-# =========================
-
-# Linux
-# =========================
-
-*~
-
-# temporary files which can be created if a process still has a handle open of a deleted file
-.fuse_hidden*
-
-# KDE directory preferences
-.directory
-
-# Linux trash folder which might appear on any partition or disk
-.Trash-*
 
 # Kate Swap File
 *.kate-swp
 
-# OSX
+# =========================
+# Development & CI Tools
 # =========================
 
-.DS_Store
-.AppleDouble
-.LSOverride
-
-# Thumbnails
-._*
-
-# Files that might appear on external disk
-.Spotlight-V100
-.Trashes
-
-# Directories potentially created on remote AFP share
-.AppleDB
-.AppleDesktop
-Network Trash Folder
-Temporary Items
-.apdisk
+# Jenkins
 .jenkins-external
+
+# trace-mcp (local config and state)
+.trace-mcp/
+.trace-mcp.json
