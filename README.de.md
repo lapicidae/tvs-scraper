@@ -116,11 +116,11 @@ Der Scraper wird über die Kommandozeile mit verschiedenen Argumenten gesteuert.
 
 * `--log-level <LEVEL>`: Setzt das Logging-Level (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`). Standard: `WARNING`.
 
-* `--verbose`: Aktiviert DEBUG-Logging-Ausgabe (überschreibt `--log-level` auf `DEBUG`).
+* `--log-verbose`: Aktiviert DEBUG-Logging-Ausgabe (überschreibt `--log-level` auf `DEBUG`).
 
-* `--use-syslog`: Sendet Log-Ausgabe an Syslog.
+* `--log-syslog`: Sendet Log-Ausgabe an Syslog.
 
-* `--syslog-tag <TAG>`: Bezeichner (Tag) für Syslog-Nachrichten. Standard: `tvs-scraper`.
+* `--log-syslog-tag <TAG>`: Bezeichner (Tag) für Syslog-Nachrichten. Standard: `tvs-scraper`.
 
 * `--cache-dir <PFAD>`: Benutzerdefiniertes Verzeichnis für die Cache-Dateien. Standard ist ein Unterverzeichnis `"tvs-cache"` im System-Temp-Verzeichnis.
 
@@ -157,7 +157,7 @@ Der Scraper wird über die Kommandozeile mit verschiedenen Argumenten gesteuert.
 **Spezifische Kanäle (ARD, ZDF) für die nächsten 3 Tage scrapen und JSON ausgeben, mit detailliertem Logging:**
 
 ```bash
-./tvs-scraper --channel-ids "ARD,ZDF" --days 3 --output-format json --output-file my_epg_data.json --verbose
+./tvs-scraper --channel-ids "ARD,ZDF" --days 3 --output-format json --output-file my_epg_data.json --log-verbose
 ```
 
 **Sendeplan für einen bestimmten Tag für einen Kanal scrapen und Cache leeren:**
@@ -239,7 +239,7 @@ Die folgenden Methoden und Funktionen sind ebenfalls zentral für den Betrieb de
 
 * **`_get_daily_cache_filepath` Methode:** Konstruiert den Dateipfad für den täglichen Zeitplan-JSON-Cache.
 
-* **`_load_daily_json_cache` Methode:** Lädt verarbeitete JSON-Daten aus dem täglichen Daten-Cache, zusammen mit ETag, Last-Modified, Content-Length und der Zeitzone, mit der es zwischengespeichert wurde. Prüft, ob die Daten basierend auf ihrem internen Zeitstempel und TTL frisch sind. Löscht auch Cache-Dateien für vergangene Tage (wenn `--keep-past-cache` nicht gesetzt ist) und für Daten, die über `MAX_DAYS_TO_SCRAPE` vom aktuellen Datum entfernt sind.
+* **`_load_daily_json_cache` Methode:** Lädt verarbeitete JSON-Daten aus dem täglichen Daten-Cache, zusammen mit ETag, Last-Modified, Content-Length und der Zeitzone, mit der es zwischengespeichert wurde. Prüft, ob die Daten basierend auf ihrem internen Zeitstempel und TTL frisch sind. Löscht auch Cache-Dateien für vergangene Tage (wenn `--cache-keep` nicht gesetzt ist) und für Daten, die über `MAX_DAYS_TO_SCRAPE` vom aktuellen Datum entfernt sind.
 
 * **`_save_daily_json_cache` Methode:** Speichert verarbeitete JSON-Daten im täglichen Daten-Cache, einschließlich HTTP-ETag-, Last-Modified-, Content-Length-Headern und der für die XMLTV-Zeitformatierung verwendeten Zeitzone.
 
@@ -255,7 +255,7 @@ Bei Änderungen an der TVSpielfilm.de-Webseite müssen möglicherweise die CSS-S
 Stellen Sie sicher, dass alle im Abschnitt [Abhängigkeiten](#abhängigkeiten) aufgeführten Abhängigkeiten installiert sind.
 
 ### Protokollierung
-Das Skript verwendet Pythons Standard-`logging`-Modul. Sie können die Ausführlichkeit der Protokollierung über Befehlszeilenoptionen (`--log-level` oder `--verbose`) anpassen.
+Das Skript verwendet Pythons Standard-`logging`-Modul. Sie können die Ausführlichkeit der Protokollierung über Befehlszeilenoptionen (`--log-level` oder `--log-verbose`) anpassen.
 
 ### Mitwirken
 Beiträge sind willkommen! Erstellen Sie gerne Issues für Fehlerberichte oder Funktionsanfragen, oder reichen Sie Pull Requests mit Verbesserungen ein.

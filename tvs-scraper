@@ -520,6 +520,14 @@ class TvsHtmlParser:
         year_only_pattern = re.compile(r'^\d{4}$', re.IGNORECASE)
         
         def is_country_year_string(text: str) -> bool:
+            """
+            Checks whether a text consists only of country codes and/or a four-digit year.
+
+            :param text: The candidate genre text to inspect.
+            :type text: str
+            :returns: True if the text matches a country/year or year-only pattern, False otherwise.
+            :rtype: bool
+            """
             return bool(country_year_pattern.match(text) or year_only_pattern.match(text))
 
         underline_genre_elements: list[lxml.html.HtmlElement] = self.selector_genre_underline_tag(root)
@@ -651,25 +659,14 @@ class TvsHtmlParser:
                 if sanitized_dd_text and dt_text in crew_values:
                     crew_values[dt_text].add(sanitized_dd_text)
             
-            if crew_values['Drehbuch']:
-                detail_data['screenplay'] = ", ".join(sorted(crew_values['Drehbuch']))
-            else:
-                detail_data['screenplay'] = None
-
-            if crew_values['Kamera']:
-                detail_data['camera'] = ", ".join(sorted(crew_values['Kamera']))
-            else:
-                detail_data['camera'] = None
-
-            if crew_values['Musik']:
-                detail_data['music'] = ", ".join(sorted(crew_values['Musik']))
-            else:
-                detail_data['music'] = None
-
-            if crew_values['Regie']:
-                detail_data['director'] = ", ".join(sorted(crew_values['Regie']))
-            else:
-                detail_data['director'] = None
+            crew_field_map = {
+                'Drehbuch': 'screenplay',
+                'Kamera': 'camera',
+                'Musik': 'music',
+                'Regie': 'director',
+            }
+            for label, field in crew_field_map.items():
+                detail_data[field] = ", ".join(sorted(crew_values[label])) if crew_values[label] else None
 
     def _extract_rating_info(self, root: lxml.html.HtmlElement, detail_data: dict[str, Any]) -> None:
         """
@@ -851,7 +848,7 @@ class TvsLeanScraper:
     _DETAIL_DATA_TEMPLATE: ClassVar[dict[str, Any]] = {
         'original_title': None, 'subtitle': None, 'shortdescription': None, 'longdescription': None,
         'genre': None, 'country': None, 'year': None, 'duration': None,
-        'parentalrating': None, 'imdb_rating': None, 'numrating': None, 'txtrating': None,
+        'parentalrating': None, 'imdbrating': None, 'numrating': None, 'txtrating': None,
         'director': None, 'screenplay': None, 'cast': None, 'music': None,
         'camera': None, 'presenter': [], 'commentator': [], 'guest': [],
         'keyword': None, 'tipp': None, 'episode_num': None, 'season_num': None,
@@ -1020,7 +1017,7 @@ class TvsLeanScraper:
 
         self.stop_event = threading.Event()
         self.html_parser = TvsHtmlParser()
-        self.xmltv_timezone: str = xmltv_timezone if xmltv_timezone else 'Europe/Berlin'
+        self.xmltv_timezone: str = xmltv_timezone if xmltv_timezone else DEFAULT_TIMEZONE
         self._make_request_cached_wrapper = functools.lru_cache(maxsize=256)(self._make_request_cached_wrapper)
 
     def _build_schedule_url(self, channel_url: str, current_date: datetime.date) -> str:
@@ -1265,6 +1262,7 @@ class TvsLeanScraper:
         :rtype: None
         """
         temp_filepath: str = f"{filepath}.tmp.{os.getpid()}"
+        saved = False
         try:
             with open(temp_filepath, 'w+', encoding='utf-8') as f:
                 portalocker.lock(f, portalocker.LOCK_EX)
@@ -1275,18 +1273,16 @@ class TvsLeanScraper:
                 finally:
                     portalocker.unlock(f)
             os.replace(temp_filepath, filepath)
+            saved = True
             logger.debug(f"Saved data to cache: {filepath}")
         except portalocker.LockException as e:
             logger.warning(f"Could not acquire lock for temporary cache file during save: {e}. Skipping cache save.")
-            if os.path.exists(temp_filepath):
-                os.remove(temp_filepath)
         except OSError as e:
             logger.error(f"Error saving cache to {filepath} (IOError): {e}.")
-            if os.path.exists(temp_filepath):
-                os.remove(temp_filepath)
         except Exception as e:  # noqa: BLE001
             logger.error(f"Unexpected error saving cache to {filepath}: {e}")
-            if os.path.exists(temp_filepath):
+        finally:
+            if not saved and os.path.exists(temp_filepath):
                 os.remove(temp_filepath)
 
     def _is_cache_fresh(self, cached_at_str: str | None) -> bool:
@@ -1568,7 +1564,7 @@ class TvsLeanScraper:
                 final_url = response.url
                 if response.status_code == 200:
                     status = 'avail'
-                elif 400 <= response.status_code < 500 or 500 <= response.status_code < 600:
+                elif 400 <= response.status_code < 600:
                     status = 'not_avail'
                     logger.debug(f"Image {item_id_for_log} not available (HTTP {response.status_code}): {final_url}")
                 else:
@@ -1667,15 +1663,6 @@ class TvsLeanScraper:
 
         return detail_data, new_detail_etag, new_detail_last_modified, new_detail_content_length
 
-    def set_days_to_update(self, n_days: int):
-        """
-        Set the number of days for which the cache will be forced to update.
-
-        :param n_days: Number of days (from today) which are forced to be updated, the rest will be taken as-is from cache.
-        :type n_days: int
-        """
-        self.days_to_update = n_days
-
     def _should_force_update(self, current_date: datetime.date) -> bool:
         """
         Decide if the program for the given date should be forced to update from web (with cache TTL check).
@@ -1701,8 +1688,10 @@ class TvsLeanScraper:
         :returns: A list of dictionaries, each representing a program item.
         :rtype: List[Dict[str, Any]]
         """
+        date_str = current_date.strftime('%Y-%m-%d')
+        date_compact = current_date.strftime('%Y%m%d')
         if self.stop_event.is_set():
-            logger.debug(f"Stop event set. Aborting _process_channel_day_schedule for {channel_info['name']} on {current_date.strftime('%Y-%m-%d')}.")
+            logger.debug(f"Stop event set. Aborting _process_channel_day_schedule for {channel_info['name']} on {date_str}.")
             return []
 
         channel_name: str = channel_info['name']
@@ -1751,17 +1740,17 @@ class TvsLeanScraper:
 
                 # Blind cache read for dates after the force update window
                 if not force_update and cached_data is not None:
-                    logger.debug(f"Using stale cache for {channel_name} on {current_date.strftime('%Y-%m-%d')} (blind read, no re-validation).")
+                    logger.debug(f"Using stale cache for {channel_name} on {date_str} (blind read, no re-validation).")
                     items_for_day = cached_data
                     return items_for_day
 
                 if force_update and is_cache_fresh and cached_data is not None:
                     if cached_xmltv_timezone == self.xmltv_timezone:
                         items_for_day = cached_data
-                        logger.debug(f"Using fresh data from cache for {channel_name} on {current_date.strftime('%Y-%m-%d')}.")
+                        logger.debug(f"Using fresh data from cache for {channel_name} on {date_str}.")
                         return items_for_day
                     else:
-                        logger.debug(f"Cached data for {channel_name} on {current_date.strftime('%Y-%m-%d')} is fresh but timezone differs (cached: {cached_xmltv_timezone}, requested: {self.xmltv_timezone}). Reprocessing timestamps.")
+                        logger.debug(f"Cached data for {channel_name} on {date_str} is fresh but timezone differs (cached: {cached_xmltv_timezone}, requested: {self.xmltv_timezone}). Reprocessing timestamps.")
                         items_for_day = cached_data
                         should_save_cache = True
             else:
@@ -1771,11 +1760,11 @@ class TvsLeanScraper:
             schedule_url: str = self._build_schedule_url(channel_url, current_date)
             for attempt in range(self.max_schedule_retries + 1):
                 if self.stop_event.is_set():
-                    logger.debug(f"Stop event set. Aborting schedule fetch attempts for {channel_name} on {current_date.strftime('%Y-%m-%d')}.")
+                    logger.debug(f"Stop event set. Aborting schedule fetch attempts for {channel_name} on {date_str}.")
                     return []
                 try:
                     attempt_str: str = f" (Attempt {attempt + 1}/{self.max_schedule_retries + 1})" if attempt > 0 else ""
-                    logger.debug(f"Attempting to fetch schedule for {channel_name} on {current_date.strftime('%Y-%m-%d')} from {schedule_url}{attempt_str}")
+                    logger.debug(f"Attempting to fetch schedule for {channel_name} on {date_str} from {schedule_url}{attempt_str}")
 
                     response_content, temp_new_etag, temp_new_last_modified, temp_fetched_content_length_from_fetch = self.fetch_url(
                         schedule_url,
@@ -1785,7 +1774,7 @@ class TvsLeanScraper:
                     )
 
                     if response_content is not None:
-                        logger.debug(f"HTML content for {channel_name} on {current_date.strftime('%Y-%m-%d')} was modified or fetched for the first time. Parsing new data.")
+                        logger.debug(f"HTML content for {channel_name} on {date_str} was modified or fetched for the first time. Parsing new data.")
                         items_for_day = self.html_parser.parse_daily_schedule_items(
                             response_content,
                             channel_info,
@@ -1806,7 +1795,7 @@ class TvsLeanScraper:
                         fetched_content_length = temp_fetched_content_length_from_fetch
                         break
                     elif cached_data is not None:
-                        logger.debug(f"HTML content for {channel_name} on {current_date.strftime('%Y-%m-%d')} not modified (304) or semantically identical. Using stale cache.")
+                        logger.debug(f"HTML content for {channel_name} on {date_str} not modified (304) or semantically identical. Using stale cache.")
                         items_for_day = cached_data.copy()
                         for item_data in items_for_day:
                             detail_cached_at_str = item_data.get('detail_cached_at')
@@ -1816,22 +1805,22 @@ class TvsLeanScraper:
                                 should_save_cache = True
                         break
                     else:
-                        logger.warning(f"Could not retrieve or parse program for {channel_name} on {current_date.strftime('%Y-%m-%d')}. No data available. Retrying...")
+                        logger.warning(f"Could not retrieve or parse program for {channel_name} on {date_str}. No data available. Retrying...")
                         if attempt < self.max_schedule_retries:
                             time.sleep(1 * (attempt + 1))
                         else:
-                            logger.error(f"Max retries ({self.max_schedule_retries}) exhausted for schedule generation for {channel_name} on {current_date.strftime('%Y-%m-%d')}. Skipping this day.")
+                            logger.error(f"Max retries ({self.max_schedule_retries}) exhausted for schedule generation for {channel_name} on {date_str}. Skipping this day.")
                             return []
                 except KeyboardInterrupt:
                     self.stop_event.set()
-                    logger.info(f"KeyboardInterrupt caught in worker for {channel_name} on {current_date.strftime('%Y-%m-%d')}. Signaling main thread to stop.")
+                    logger.info(f"KeyboardInterrupt caught in worker for {channel_name} on {date_str}. Signaling main thread to stop.")
                     raise
                 except Exception:
-                    logger.exception(f"Schedule generation for {channel_name} on {current_date.strftime('%Y-%m-%d')} generated an exception on attempt {attempt + 1}")
+                    logger.exception(f"Schedule generation for {channel_name} on {date_str} generated an exception on attempt {attempt + 1}")
                     if attempt < self.max_schedule_retries:
                         time.sleep(1 * (attempt + 1))
                     else:
-                        logger.error(f"Max retries ({self.max_schedule_retries}) exhausted for schedule generation for {channel_name} on {current_date.strftime('%Y-%m-%d')}. Skipping this day.")
+                        logger.error(f"Max retries ({self.max_schedule_retries}) exhausted for schedule generation for {channel_name} on {date_str}. Skipping this day.")
                         return []
 
         if self.stop_event.is_set():
@@ -1864,20 +1853,19 @@ class TvsLeanScraper:
                 ):
                     needs_image_check_standalone = True
 
-                if needs_detail_fetch:
-                    item_id_for_log = f"{channel_source_id}-{current_date.strftime('%Y%m%d')}-{item_data.get('starttime', 'XX')}-{self.html_parser._normalize_string_for_comparison(item_data.get('title', ''))[:10]}"
-                    future = executor.submit(
-                        self._fetch_detail_and_image_threaded,
-                        item_data['link'], item_data.copy(), item_data.get('image_url'), item_id_for_log
-                    )
-                    detail_futures[future] = index
-                elif needs_image_check_standalone:
-                    item_id_for_log = f"{channel_source_id}-{current_date.strftime('%Y%m%d')}-{item_data.get('starttime', 'XX')}-{self.html_parser._normalize_string_for_comparison(item_data.get('title', ''))[:10]}"
-                    future = executor.submit(self._check_image_url_head_threaded, item_data['image_url'], item_id_for_log)
-                    image_check_futures[future] = index
-                else:
-                    if not self.check_image and item_data.get('image_url'):
-                        item_data['image_check_status'] = 'not_checked'
+                if needs_detail_fetch or needs_image_check_standalone:
+                    item_id_for_log = f"{channel_source_id}-{date_compact}-{item_data.get('starttime', 'XX')}-{self.html_parser._normalize_string_for_comparison(item_data.get('title', ''))[:10]}"
+                    if needs_detail_fetch:
+                        future = executor.submit(
+                            self._fetch_detail_and_image_threaded,
+                            item_data['link'], item_data.copy(), item_data.get('image_url'), item_id_for_log
+                        )
+                        detail_futures[future] = index
+                    else:
+                        future = executor.submit(self._check_image_url_head_threaded, item_data['image_url'], item_id_for_log)
+                        image_check_futures[future] = index
+                elif not self.check_image and item_data.get('image_url'):
+                    item_data['image_check_status'] = 'not_checked'
 
             all_futures = list(detail_futures.keys()) + list(image_check_futures.keys())
 
@@ -1902,11 +1890,11 @@ class TvsLeanScraper:
                 except concurrent.futures.CancelledError:
                     index_for_log = detail_futures.get(future) or image_check_futures.get(future)
                     item_title = items_for_day[index_for_log].get('title', 'N/A') if index_for_log is not None else 'N/A'
-                    logger.info(f"Task for item {item_title} on {current_date.strftime('%Y-%m-%d')} was cancelled.")
+                    logger.info(f"Task for item {item_title} on {date_str} was cancelled.")
                 except Exception:
                     index_for_log = detail_futures.get(future) or image_check_futures.get(future)
                     item_title = items_for_day[index_for_log].get('title', 'N/A') if index_for_log is not None else 'N/A'
-                    logger.exception(f"Error processing item {item_title} on {current_date.strftime('%Y-%m-%d')}")
+                    logger.exception(f"Error processing item {item_title} on {date_str}")
 
         for item_data in items_for_day:
             if self.stop_event.is_set():
@@ -2139,7 +2127,7 @@ def _build_image_url_with_params(original_url: str, target_width: int) -> str:
     return parsed_url._replace(query=new_query_string).geturl()
 
 
-def generate_xmltv(data_list: list[dict[str, Any]], output_file: str, xmltv_timezone: str = 'Europe/Berlin') -> None:
+def generate_xmltv(data_list: list[dict[str, Any]], output_file: str, xmltv_timezone: str = DEFAULT_TIMEZONE) -> None:
     """
     Generates an XMLTV-compliant XML file from the scraped data using lxml.etree.
     Applies XML character sanitation to all string content.
@@ -2182,7 +2170,7 @@ def generate_xmltv(data_list: list[dict[str, Any]], output_file: str, xmltv_time
         date=tv_date_str,
         **{
             'source-info-name': _sanitize_xml_string('TVSpielfilm.de') or '',
-            'source-info-url': _sanitize_xml_string('https://m.tvspielfilm.de/') or '',
+            'source-info-url': _sanitize_xml_string(f'{BASE_URL}/') or '',
             'generator-info-name': _sanitize_xml_string('TVSpielfilm-Scraper/1.0') or ''
         }
     )
@@ -2261,45 +2249,25 @@ def generate_xmltv(data_list: list[dict[str, Any]], output_file: str, xmltv_time
                         actor_elem = lxml.etree.SubElement(credits_elem, 'actor')
                         actor_elem.text = entry
 
-            if item.get('screenplay'):
-                writers: list[str] = [w.strip() for w in item['screenplay'].split(',') if w.strip()]
-                for writer in writers:
-                    writer_elem = lxml.etree.SubElement(credits_elem, 'writer')
-                    writer_elem.text = writer
+            for item_key, xml_tag in (('screenplay', 'writer'), ('music', 'composer')):
+                if item.get(item_key):
+                    for name in (entry.strip() for entry in item[item_key].split(',') if entry.strip()):
+                        credit_elem = lxml.etree.SubElement(credits_elem, xml_tag)
+                        credit_elem.text = name
 
-            if item.get('music'):
-                composers: list[str] = [w.strip() for w in item['music'].split(',') if w.strip()]
-                for composer in composers:
-                    composer_elem = lxml.etree.SubElement(credits_elem, 'composer')
-                    composer_elem.text = composer
-
-            if item.get('presenter'):
-                for presenter_name in item['presenter']:
-                    presenter_elem = lxml.etree.SubElement(credits_elem, 'presenter')
-                    presenter_elem.text = presenter_name
-
-            if item.get('commentator'):
-                for commentator_name in item['commentator']:
-                    commentator_elem = lxml.etree.SubElement(credits_elem, 'commentator')
-                    commentator_elem.text = commentator_name
-
-            if item.get('guest'):
-                for guest_name in item['guest']:
-                    guest_elem = lxml.etree.SubElement(credits_elem, 'guest')
-                    guest_elem.text = guest_name
+            for role_tag in ('presenter', 'commentator', 'guest'):
+                if item.get(role_tag):
+                    for person_name in item[role_tag]:
+                        credit_elem = lxml.etree.SubElement(credits_elem, role_tag)
+                        credit_elem.text = person_name
 
         if item.get('year'):
             date_elem = lxml.etree.SubElement(programme_elem, 'date')
             date_elem.text = str(item['year'])
 
-        if item.get('category'):
-            categories: list[str] = [c.strip() for c in item['category'].split(',') if c.strip()]
-            for category in categories:
-                category_elem = lxml.etree.SubElement(programme_elem, 'category')
-                category_elem.text = category
-        elif item.get('genre'):
-            categories: list[str] = [c.strip() for c in item['genre'].split(',') if c.strip()]
-            for category in categories:
+        raw_categories = item.get('category') or item.get('genre')
+        if raw_categories:
+            for category in (c.strip() for c in raw_categories.split(',') if c.strip()):
                 category_elem = lxml.etree.SubElement(programme_elem, 'category')
                 category_elem.text = category
 
