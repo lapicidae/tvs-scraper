@@ -951,6 +951,14 @@ class TvsLeanScraper:
 
         self.cache_dir: str = cache_dir_path if cache_dir_path else user_cache_dir(appname=DEFAULT_CACHE_SUBDIRECTORY)
 
+        if cache_clear:
+            if os.path.isdir(self.cache_dir):
+                logger.info(f"Clearing cache directory: {self.cache_dir}")
+                shutil.rmtree(self.cache_dir)
+                logger.info("Cache cleared.")
+            elif not os.path.exists(self.cache_dir):
+                logger.info(f"No cache found at {self.cache_dir} to clear.")
+
         if os.path.exists(self.cache_dir):
             if not os.path.isdir(self.cache_dir):
                 logger.critical(f"Critical Error: Cache path '{self.cache_dir}' exists but is not a directory. Please delete or specify a different path. Exiting.")
@@ -995,7 +1003,6 @@ class TvsLeanScraper:
         self.cache_ttl: int = cache_ttl
         self.processed_data_cache_base_dir: str = self.cache_dir
         self.keep_past_cache: bool = bool(keep_past_cache)
-        self.cache_clear_requested: bool = cache_clear
         self.cache_validation_tolerance: int = cache_validation_tolerance
         self.http_timeout: int = http_timeout
         self.days_to_update = days_to_update
@@ -1011,9 +1018,6 @@ class TvsLeanScraper:
                 logger.debug("Deleting past days' cache files is ENABLED by default (no --keep-past-cache).")
         else:
             logger.debug("Processed data cache disabled.")
-
-        if self.cache_clear_requested:
-            logger.info("Explicit --cache-clear requested. All caches will be invalidated/ignored.")
 
         self.stop_event = threading.Event()
         self.html_parser = TvsHtmlParser()
@@ -1169,21 +1173,6 @@ class TvsLeanScraper:
             return None, None, None, None
 
         headers = self._build_request_headers(etag, last_modified)
-
-        if self.cache_clear_requested:
-            logger.debug(f"Performing full GET for {url} (explicit --cache-clear requested).")
-            response = self._execute_http_request('get', url, headers, allow_redirects, self.http_timeout)
-            if response is None:
-                return None, None, None, None
-
-            response.encoding = 'utf-8' # Force UTF-8 decoding for the response text
-
-            new_etag: str | None = response.headers.get('ETag')
-            new_last_modified: str | None = response.headers.get('Last-Modified')
-            fetched_content_length: int = len(response.content)
-
-            logger.debug(f"Fetched live: {url} (Status: {response.status_code}). ETag: {new_etag}, Last-Modified: {new_last_modified}, Content-Length: {fetched_content_length}")
-            return response.text, new_etag, new_last_modified, fetched_content_length
 
         headers_tuple = tuple(sorted(headers.items()))
         response = self._make_request_cached_wrapper('get', url, headers_tuple, allow_redirects, self.http_timeout)
@@ -1356,7 +1345,7 @@ class TvsLeanScraper:
         cached_content_length: int | None = None
         is_cache_fresh: bool = False
 
-        if self.enable_cache and not self.cache_clear_requested:
+        if self.enable_cache:
             filepath = self._get_cache_filepath('channel_list')
             cached_data_from_file = self._load_json_with_lock(filepath)
 
@@ -1382,10 +1371,7 @@ class TvsLeanScraper:
             else:
                 logger.debug("Channel list cache not found or unreadable. Performing full fetch.")
         else:
-            if self.cache_clear_requested:
-                logger.debug("Cache clear requested. Bypassing channel list cache.")
-            elif not self.enable_cache:
-                logger.debug("Cache disabled. Bypassing channel list cache.")
+            logger.debug("Cache disabled. Bypassing channel list cache.")
 
         logger.info(f"Fetching channel list from {CHANNEL_LIST_URL}")
         response_content, temp_new_etag, temp_new_last_modified, temp_fetched_content_length = self.fetch_url(
@@ -1567,7 +1553,7 @@ class TvsLeanScraper:
         detail_data['image_check_final_url'] = None
         detail_data['image_check_status'] = "N/A"
 
-        if self.enable_cache and not self.cache_clear_requested and is_detail_cache_fresh:
+        if self.enable_cache and is_detail_cache_fresh:
            logger.debug(f"Detail page for {item_id_for_log} is fresh in cache. Using existing detail data.")
         else:
             if detail_cached_at_str is None:
@@ -1760,7 +1746,6 @@ class TvsLeanScraper:
                     detail_cache_timestamp = item_data.get('detail_cached_at')
                     if (
                         not self.enable_cache
-                        or self.cache_clear_requested
                         or detail_cache_timestamp is None
                         or (force_update and not self._is_cache_fresh(detail_cache_timestamp))
                     ):
@@ -1854,7 +1839,7 @@ class TvsLeanScraper:
         should_save_cache: bool = False
         force_update = self._should_force_update(current_date)
 
-        if self.enable_cache and not self.cache_clear_requested:
+        if self.enable_cache:
             filepath = self._get_cache_filepath('daily_schedule', channel_id=channel_source_id, date=current_date)
             cached_data_from_file = self._load_json_with_lock(filepath)
 
@@ -2042,7 +2027,7 @@ class TvsLeanScraper:
         if not self.is_specific_date_set:
             logger.info(f"Scraping {self.days_to_scrape} day(s).")
 
-        if self.enable_cache and not self.cache_clear_requested:
+        if self.enable_cache:
             self._proactive_cache_cleanup()
 
         available_channels_full_list: list[dict[str, str]] = self._get_channel_list()
@@ -2694,16 +2679,6 @@ Examples:
 
     logging.root.setLevel(numeric_level)
     logger.setLevel(numeric_level)
-
-    base_cache_path: str = args.cache_dir if args.cache_dir else user_cache_dir(appname=DEFAULT_CACHE_SUBDIRECTORY)
-
-    if args.clear_cache:
-        if os.path.exists(base_cache_path):
-            logger.info(f"Clearing cache directory: {base_cache_path}")
-            shutil.rmtree(base_cache_path)
-            logger.info("Cache cleared.")
-        else:
-            logger.info(f"No cache found at {base_cache_path} to clear.")
 
     scraper = TvsLeanScraper(
         channel_ids=args.channel_ids,
