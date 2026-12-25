@@ -804,17 +804,18 @@ class TvsHtmlParser:
                 title = detail_data['title'].strip()
 
                 normalized_title_for_comparison = self._normalize_string_for_comparison(title)
-                normalized_subtitle_temp = self._normalize_string_for_comparison("mehr zu ")
+                subheadline_prefix = "mehr zu "
+                normalized_subheadline_prefix = self._normalize_string_for_comparison(subheadline_prefix)
 
-                if normalized_subtitle_temp.startswith(self._normalize_string_for_comparison("mehr zu ")):
-                    subtitle_without_prefix = potential_subtitle[len("mehr zu "):].strip()
+                if self._normalize_string_for_comparison(potential_subtitle).startswith(normalized_subheadline_prefix):
+                    subtitle_without_prefix = potential_subtitle[len(subheadline_prefix):].strip()
                     normalized_subtitle_without_prefix = self._normalize_string_for_comparison(subtitle_without_prefix)
 
                     if normalized_title_for_comparison == normalized_subtitle_without_prefix:
                         logger.debug(f"Discarding redundant subtitle '{potential_subtitle}' for title '{title}'.")
                         detail_data['subtitle'] = None
                     else:
-                        detail_data['subtitle'] = potential_subtitle
+                        detail_data['subtitle'] = subtitle_without_prefix
                 else:
                     detail_data['subtitle'] = potential_subtitle
         else:

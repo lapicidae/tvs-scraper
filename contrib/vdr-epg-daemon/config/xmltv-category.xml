@@ -65,9 +65,12 @@
 			<contains>preisverleihung</contains>
 			<contains>quiz</contains>
 			<contains>show</contains>
-			<contains>unterhal</contains>
 			<contains>volksfest</contains>
 			<contains>zirkus</contains>
+		</category>
+		<category name="Unterhaltung">
+			<contains>unterhal</contains>
+			<contains>wettbewerb</contains>
 		</category>
 		<category name="Kinder">
 			<!--<contains>animation</contains>-->
@@ -95,7 +98,7 @@
 			<contains>theater</contains>
 		</category>
 		<category name="Information">
-			<contains>dokumenta</contains>
+			<contains>dokumenta</contains>	<!-- dokumentarfilm, dokumentation, dokumentationsreihe -->
 		</category>
 		<category name="Spielfilm">
 			<contains>abenteuer</contains>
@@ -183,7 +186,7 @@
 		</category>
 		<category name="Werbung">
 			<contains>verkauf</contains>
-			<contains>werb</contains>
+			<contains>werbe</contains>
 		</category>
 	</categories>
 
@@ -207,5 +210,4 @@
 	talk
 	tiervermittlung
 	tv-fahndung
-	wettbewerb
 -->
