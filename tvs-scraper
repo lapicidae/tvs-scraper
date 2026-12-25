@@ -1675,159 +1675,128 @@ class TvsLeanScraper:
         delta = (current_date - self.start_date).days
         return 0 <= delta < self.days_to_update
 
-    def _process_channel_day_schedule(self, channel_info: dict[str, str], current_date: datetime.date) -> list[dict[str, Any]]:
+    def _fetch_schedule_with_retries(
+        self,
+        channel_info: dict[str, str],
+        current_date: datetime.date,
+        date_str: str,
+        cached_data: list[dict[str, Any]] | None,
+        cached_etag: str | None,
+        cached_last_modified: str | None,
+        cached_content_length: int | None,
+    ) -> tuple[list[dict[str, Any]], bool, str | None, str | None, int | None]:
         """
-        Fetches and parses a day's schedule for a channel, with retry logic for
-        application-level exceptions during schedule parsing.
-        Implements forced data update for the first 'days_to_update' and blind cache read for the rest.
+        Fetches and parses a channel's daily schedule with retry handling.
 
         :param channel_info: Dictionary containing channel information ('name', 'url', 'source_id').
-        :type channel_info: Dict[str, str]
-        :param current_date: The date for which the schedule is being parsed.
+        :type channel_info: dict[str, str]
+        :param current_date: The date for which the schedule is being fetched.
         :type current_date: datetime.date
-        :returns: A list of dictionaries, each representing a program item.
-        :rtype: List[Dict[str, Any]]
+        :param date_str: Preformatted ISO date string (YYYY-MM-DD) for logging.
+        :type date_str: str
+        :param cached_data: Previously cached program items, if available.
+        :type cached_data: list[dict[str, Any]] | None
+        :param cached_etag: Cached ETag header value for conditional GET.
+        :type cached_etag: str | None
+        :param cached_last_modified: Cached Last-Modified header value for conditional GET.
+        :type cached_last_modified: str | None
+        :param cached_content_length: Cached content length for change validation.
+        :type cached_content_length: int | None
+        :returns: Tuple of ``(items_for_day, should_save_cache, new_etag, new_last_modified, content_length)``.
+        :rtype: tuple[list[dict[str, Any]], bool, str | None, str | None, int | None]
         """
-        date_str = current_date.strftime('%Y-%m-%d')
-        date_compact = current_date.strftime('%Y%m%d')
-        if self.stop_event.is_set():
-            logger.debug(f"Stop event set. Aborting _process_channel_day_schedule for {channel_info['name']} on {date_str}.")
-            return []
+        channel_name = channel_info['name']
+        schedule_url = self._build_schedule_url(channel_info['url'], current_date)
+        should_save_cache = False
+        new_etag = cached_etag
+        new_last_modified = cached_last_modified
+        fetched_content_length = cached_content_length
 
-        channel_name: str = channel_info['name']
-        channel_url: str = channel_info['url']
-        channel_source_id: str = channel_info['source_id']
+        for attempt in range(self.max_schedule_retries + 1):
+            if self.stop_event.is_set():
+                logger.debug(f"Stop event set. Aborting schedule fetch attempts for {channel_name} on {date_str}.")
+                return [], False, new_etag, new_last_modified, fetched_content_length
 
-        items_for_day: list[dict[str, Any]] = []
-        processed_items: list[dict[str, Any]] = []
+            try:
+                attempt_str = f" (Attempt {attempt + 1}/{self.max_schedule_retries + 1})" if attempt > 0 else ""
+                logger.debug(f"Attempting to fetch schedule for {channel_name} on {date_str} from {schedule_url}{attempt_str}")
 
-        new_etag: str | None = None
-        new_last_modified: str | None = None
-        fetched_content_length: int | None = None
+                response_content, temp_new_etag, temp_new_last_modified, temp_content_length = self.fetch_url(
+                    schedule_url,
+                    etag=cached_etag,
+                    last_modified=cached_last_modified,
+                    cached_content_length=cached_content_length,
+                )
 
-        original_cached_at_str: str | None = None
-
-        cached_data_from_file: dict[str, Any] | None = None
-        cached_data: list[dict[str, Any]] | None = None
-        cached_etag: str | None = None
-        cached_last_modified: str | None = None
-        cached_content_length: int | None = None
-        cached_xmltv_timezone: str | None = None
-        is_cache_fresh: bool = False
-        should_save_cache: bool = False
-
-        force_update = self._should_force_update(current_date)
-
-        if self.enable_cache and not self.cache_clear_requested:
-            filepath = self._get_cache_filepath('daily_schedule', channel_id=channel_source_id, date=current_date)
-            cached_data_from_file = self._load_json_with_lock(filepath)
-
-            if cached_data_from_file:
-                cached_data = cached_data_from_file.get('data')
-                cached_etag = cached_data_from_file.get('etag')
-                cached_last_modified = cached_data_from_file.get('last_modified')
-                original_cached_at_str = cached_data_from_file.get('cached_at')
-                cached_content_length = cached_data_from_file.get('content_length')
-                if cached_content_length is None:
-                    cached_content_length = 0
-                cached_xmltv_timezone = cached_data_from_file.get('xmltv_timezone')
-
-                new_etag = cached_etag
-                new_last_modified = cached_last_modified
-                fetched_content_length = cached_content_length
-
-                is_cache_fresh = self._is_cache_fresh(original_cached_at_str)
-
-                # Blind cache read for dates after the force update window
-                if not force_update and cached_data is not None:
-                    logger.debug(f"Using stale cache for {channel_name} on {date_str} (blind read, no re-validation).")
-                    items_for_day = cached_data
-                    return items_for_day
-
-                if force_update and is_cache_fresh and cached_data is not None:
-                    if cached_xmltv_timezone == self.xmltv_timezone:
-                        items_for_day = cached_data
-                        logger.debug(f"Using fresh data from cache for {channel_name} on {date_str}.")
-                        return items_for_day
-                    else:
-                        logger.debug(f"Cached data for {channel_name} on {date_str} is fresh but timezone differs (cached: {cached_xmltv_timezone}, requested: {self.xmltv_timezone}). Reprocessing timestamps.")
-                        items_for_day = cached_data
-                        should_save_cache = True
-            else:
-                logger.debug("Channel day cache not found or unreadable. Performing full fetch.")
-
-        if not items_for_day and (force_update or cached_data is None):
-            schedule_url: str = self._build_schedule_url(channel_url, current_date)
-            for attempt in range(self.max_schedule_retries + 1):
-                if self.stop_event.is_set():
-                    logger.debug(f"Stop event set. Aborting schedule fetch attempts for {channel_name} on {date_str}.")
-                    return []
-                try:
-                    attempt_str: str = f" (Attempt {attempt + 1}/{self.max_schedule_retries + 1})" if attempt > 0 else ""
-                    logger.debug(f"Attempting to fetch schedule for {channel_name} on {date_str} from {schedule_url}{attempt_str}")
-
-                    response_content, temp_new_etag, temp_new_last_modified, temp_fetched_content_length_from_fetch = self.fetch_url(
-                        schedule_url,
-                        etag=cached_etag,
-                        last_modified=cached_last_modified,
-                        cached_content_length=cached_content_length
+                if response_content is not None:
+                    logger.debug(f"HTML content for {channel_name} on {date_str} was modified or fetched for the first time. Parsing new data.")
+                    items_for_day = self.html_parser.parse_daily_schedule_items(
+                        response_content,
+                        channel_info,
+                        current_date,
                     )
+                    for item_data in items_for_day:
+                        item_data.update({
+                            'detail_etag': None,
+                            'detail_last_modified': None,
+                            'detail_content_length': None,
+                            'detail_cached_at': None,
+                            'image_check_final_url': None,
+                            'image_check_status': None,
+                        })
+                    return items_for_day, True, temp_new_etag, temp_new_last_modified, temp_content_length
 
-                    if response_content is not None:
-                        logger.debug(f"HTML content for {channel_name} on {date_str} was modified or fetched for the first time. Parsing new data.")
-                        items_for_day = self.html_parser.parse_daily_schedule_items(
-                            response_content,
-                            channel_info,
-                            current_date
-                        )
-                        for item_data in items_for_day:
-                            item_data.update({
-                                'detail_etag': None,
-                                'detail_last_modified': None,
-                                'detail_content_length': None,
-                                'detail_cached_at': None,
-                                'image_check_final_url': None,
-                                'image_check_status': None
-                            })
-                        should_save_cache = True
-                        new_etag = temp_new_etag
-                        new_last_modified = temp_new_last_modified
-                        fetched_content_length = temp_fetched_content_length_from_fetch
-                        break
-                    elif cached_data is not None:
-                        logger.debug(f"HTML content for {channel_name} on {date_str} not modified (304) or semantically identical. Using stale cache.")
-                        items_for_day = cached_data.copy()
-                        for item_data in items_for_day:
-                            detail_cached_at_str = item_data.get('detail_cached_at')
-                            if not self._is_cache_fresh(detail_cached_at_str):
-                                logger.debug(f"Detail cache for '{item_data.get('title', 'N/A')}' is stale. Forcing re-fetch.")
-                                item_data['detail_cached_at'] = None
-                                should_save_cache = True
-                        break
-                    else:
-                        logger.warning(f"Could not retrieve or parse program for {channel_name} on {date_str}. No data available. Retrying...")
-                        if attempt < self.max_schedule_retries:
-                            time.sleep(1 * (attempt + 1))
-                        else:
-                            logger.error(f"Max retries ({self.max_schedule_retries}) exhausted for schedule generation for {channel_name} on {date_str}. Skipping this day.")
-                            return []
-                except KeyboardInterrupt:
-                    self.stop_event.set()
-                    logger.info(f"KeyboardInterrupt caught in worker for {channel_name} on {date_str}. Signaling main thread to stop.")
-                    raise
-                except Exception:
-                    logger.exception(f"Schedule generation for {channel_name} on {date_str} generated an exception on attempt {attempt + 1}")
-                    if attempt < self.max_schedule_retries:
-                        time.sleep(1 * (attempt + 1))
-                    else:
-                        logger.error(f"Max retries ({self.max_schedule_retries}) exhausted for schedule generation for {channel_name} on {date_str}. Skipping this day.")
-                        return []
+                if cached_data is not None:
+                    logger.debug(f"HTML content for {channel_name} on {date_str} not modified (304) or semantically identical. Using stale cache.")
+                    items_for_day = cached_data.copy()
+                    for item_data in items_for_day:
+                        if not self._is_cache_fresh(item_data.get('detail_cached_at')):
+                            logger.debug(f"Detail cache for '{item_data.get('title', 'N/A')}' is stale. Forcing re-fetch.")
+                            item_data['detail_cached_at'] = None
+                            should_save_cache = True
+                    return items_for_day, should_save_cache, new_etag, new_last_modified, fetched_content_length
 
-        if self.stop_event.is_set():
-            return []
+                logger.warning(f"Could not retrieve or parse program for {channel_name} on {date_str}. No data available. Retrying...")
+            except KeyboardInterrupt:
+                self.stop_event.set()
+                logger.info(f"KeyboardInterrupt caught in worker for {channel_name} on {date_str}. Signaling main thread to stop.")
+                raise
+            except Exception:
+                logger.exception(f"Schedule generation for {channel_name} on {date_str} generated an exception on attempt {attempt + 1}")
 
-        detail_futures = {}
-        image_check_futures = {}
+            if attempt < self.max_schedule_retries:
+                time.sleep(1 * (attempt + 1))
+
+        logger.error(f"Max retries ({self.max_schedule_retries}) exhausted for schedule generation for {channel_name} on {date_str}. Skipping this day.")
+        return [], False, new_etag, new_last_modified, fetched_content_length
+
+    def _enrich_day_items(
+        self,
+        items_for_day: list[dict[str, Any]],
+        channel_source_id: str,
+        date_str: str,
+        date_compact: str,
+        force_update: bool,
+    ) -> bool:
+        """
+        Concurrently fetches program details and performs standalone image HEAD checks.
+
+        :param items_for_day: Program item dictionaries for the day (mutated in place).
+        :type items_for_day: list[dict[str, Any]]
+        :param channel_source_id: Normalized source ID of the channel.
+        :type channel_source_id: str
+        :param date_str: Preformatted ISO date string (YYYY-MM-DD) for logging.
+        :type date_str: str
+        :param date_compact: Preformatted compact date string (YYYYMMDD) for log IDs.
+        :type date_compact: str
+        :param force_update: Whether the date is inside the active update window.
+        :type force_update: bool
+        :returns: True if any item detail was updated and the daily cache should be saved.
+        :rtype: bool
+        """
+        should_save_cache = False
+        detail_futures: dict[concurrent.futures.Future[Any], int] = {}
+        image_check_futures: dict[concurrent.futures.Future[Any], int] = {}
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=self.max_workers) as executor:
             for index, item_data in enumerate(items_for_day):
@@ -1836,29 +1805,32 @@ class TvsLeanScraper:
 
                 needs_detail_fetch = False
                 if item_data.get('link'):
-                    if not self.enable_cache or self.cache_clear_requested:
+                    detail_cache_timestamp = item_data.get('detail_cached_at')
+                    if (
+                        not self.enable_cache
+                        or self.cache_clear_requested
+                        or detail_cache_timestamp is None
+                        or (force_update and not self._is_cache_fresh(detail_cache_timestamp))
+                    ):
                         needs_detail_fetch = True
-                    else:
-                        detail_cache_timestamp = item_data.get('detail_cached_at')
-                        if detail_cache_timestamp is None or force_update and not self._is_cache_fresh(detail_cache_timestamp):
-                            needs_detail_fetch = True
 
-                needs_image_check_standalone = False
-                if (
+                needs_image_check_standalone = (
                     self.check_image
-                    and item_data.get('image_url')
+                    and bool(item_data.get('image_url'))
                     and not needs_detail_fetch
                     and force_update
                     and item_data.get('image_check_status') != 'avail'
-                ):
-                    needs_image_check_standalone = True
+                )
 
                 if needs_detail_fetch or needs_image_check_standalone:
                     item_id_for_log = f"{channel_source_id}-{date_compact}-{item_data.get('starttime', 'XX')}-{self.html_parser._normalize_string_for_comparison(item_data.get('title', ''))[:10]}"
                     if needs_detail_fetch:
                         future = executor.submit(
                             self._fetch_detail_and_image_threaded,
-                            item_data['link'], item_data.copy(), item_data.get('image_url'), item_id_for_log
+                            item_data['link'],
+                            item_data.copy(),
+                            item_data.get('image_url'),
+                            item_id_for_log,
                         )
                         detail_futures[future] = index
                     else:
@@ -1886,16 +1858,101 @@ class TvsLeanScraper:
                         checked_url, status = future.result()
                         items_for_day[index]['image_check_final_url'] = checked_url
                         items_for_day[index]['image_check_status'] = status
-
                 except concurrent.futures.CancelledError:
-                    index_for_log = detail_futures.get(future) or image_check_futures.get(future)
+                    index_for_log = detail_futures.get(future) if future in detail_futures else image_check_futures.get(future)
                     item_title = items_for_day[index_for_log].get('title', 'N/A') if index_for_log is not None else 'N/A'
                     logger.info(f"Task for item {item_title} on {date_str} was cancelled.")
                 except Exception:
-                    index_for_log = detail_futures.get(future) or image_check_futures.get(future)
+                    index_for_log = detail_futures.get(future) if future in detail_futures else image_check_futures.get(future)
                     item_title = items_for_day[index_for_log].get('title', 'N/A') if index_for_log is not None else 'N/A'
                     logger.exception(f"Error processing item {item_title} on {date_str}")
 
+        return should_save_cache
+
+    def _process_channel_day_schedule(self, channel_info: dict[str, str], current_date: datetime.date) -> list[dict[str, Any]]:
+        """
+        Fetches and parses a day's schedule for a channel, with retry logic for
+        application-level exceptions during schedule parsing.
+        Implements forced data update for the first 'days_to_update' and blind cache read for the rest.
+
+        :param channel_info: Dictionary containing channel information ('name', 'url', 'source_id').
+        :type channel_info: dict[str, str]
+        :param current_date: The date for which the schedule is being parsed.
+        :type current_date: datetime.date
+        :returns: A list of dictionaries, each representing a program item.
+        :rtype: list[dict[str, Any]]
+        """
+        date_str = current_date.strftime('%Y-%m-%d')
+        date_compact = current_date.strftime('%Y%m%d')
+        channel_name: str = channel_info['name']
+        channel_source_id: str = channel_info['source_id']
+
+        if self.stop_event.is_set():
+            logger.debug(f"Stop event set. Aborting _process_channel_day_schedule for {channel_name} on {date_str}.")
+            return []
+
+        items_for_day: list[dict[str, Any]] = []
+        new_etag: str | None = None
+        new_last_modified: str | None = None
+        fetched_content_length: int | None = None
+        cached_data: list[dict[str, Any]] | None = None
+        cached_etag: str | None = None
+        cached_last_modified: str | None = None
+        cached_content_length: int | None = None
+        should_save_cache: bool = False
+        force_update = self._should_force_update(current_date)
+
+        if self.enable_cache and not self.cache_clear_requested:
+            filepath = self._get_cache_filepath('daily_schedule', channel_id=channel_source_id, date=current_date)
+            cached_data_from_file = self._load_json_with_lock(filepath)
+
+            if cached_data_from_file:
+                cached_data = cached_data_from_file.get('data')
+                cached_etag = cached_data_from_file.get('etag')
+                cached_last_modified = cached_data_from_file.get('last_modified')
+                cached_content_length = cached_data_from_file.get('content_length') or 0
+                cached_xmltv_timezone = cached_data_from_file.get('xmltv_timezone')
+
+                new_etag = cached_etag
+                new_last_modified = cached_last_modified
+                fetched_content_length = cached_content_length
+
+                # Blind cache read for dates after the force update window
+                if not force_update and cached_data is not None:
+                    logger.debug(f"Using stale cache for {channel_name} on {date_str} (blind read, no re-validation).")
+                    return cached_data
+
+                if force_update and self._is_cache_fresh(cached_data_from_file.get('cached_at')) and cached_data is not None:
+                    if cached_xmltv_timezone == self.xmltv_timezone:
+                        logger.debug(f"Using fresh data from cache for {channel_name} on {date_str}.")
+                        return cached_data
+                    logger.debug(f"Cached data for {channel_name} on {date_str} is fresh but timezone differs (cached: {cached_xmltv_timezone}, requested: {self.xmltv_timezone}). Reprocessing timestamps.")
+                    items_for_day = cached_data
+                    should_save_cache = True
+            else:
+                logger.debug("Channel day cache not found or unreadable. Performing full fetch.")
+
+        if not items_for_day and (force_update or cached_data is None):
+            items_for_day, fetch_should_save, new_etag, new_last_modified, fetched_content_length = self._fetch_schedule_with_retries(
+                channel_info,
+                current_date,
+                date_str,
+                cached_data,
+                cached_etag,
+                cached_last_modified,
+                cached_content_length,
+            )
+            should_save_cache = should_save_cache or fetch_should_save
+            if not items_for_day:
+                return []
+
+        if self.stop_event.is_set():
+            return []
+
+        if self._enrich_day_items(items_for_day, channel_source_id, date_str, date_compact, force_update):
+            should_save_cache = True
+
+        processed_items: list[dict[str, Any]] = []
         for item_data in items_for_day:
             if self.stop_event.is_set():
                 logger.debug(f"Stop event set. Aborting final item processing for {channel_name}.")
@@ -1906,7 +1963,6 @@ class TvsLeanScraper:
             processed_items.append(item_data)
 
         if self.enable_cache and should_save_cache:
-            cache_save_timestamp = datetime.now(UTC).isoformat()
             self._save_daily_json_cache(
                 channel_source_id,
                 current_date,
@@ -1915,9 +1971,63 @@ class TvsLeanScraper:
                 new_last_modified,
                 fetched_content_length,
                 self.xmltv_timezone,
-                cached_at_to_use=cache_save_timestamp
+                cached_at_to_use=datetime.now(UTC).isoformat(),
             )
         return processed_items
+
+    def _remove_cache_file(self, filepath: str, description: str) -> None:
+        """
+        Deletes a single cache file and logs a warning if removal fails.
+
+        :param filepath: Path to the file to remove.
+        :type filepath: str
+        :param description: Short human-readable label for log messages.
+        :type description: str
+        :returns: None
+        :rtype: None
+        """
+        logger.debug(f"Deleting {description}: {filepath}")
+        try:
+            os.remove(filepath)
+        except OSError as e:
+            logger.warning(f"Failed to delete {description} {filepath}: {e}")
+
+    def _cleanup_channel_cache_dir(
+        self,
+        channel_dir_path: str,
+        earliest_relevant_date: datetime.date,
+        latest_relevant_date: datetime.date,
+    ) -> None:
+        """
+        Removes outdated daily JSON cache files and orphaned temporary files in a channel directory.
+
+        :param channel_dir_path: Path to the channel-specific cache directory.
+        :type channel_dir_path: str
+        :param earliest_relevant_date: Earliest date to retain when past-cache deletion is enabled.
+        :type earliest_relevant_date: datetime.date
+        :param latest_relevant_date: Latest date within the scraping window to retain.
+        :type latest_relevant_date: datetime.date
+        :returns: None
+        :rtype: None
+        """
+        for filename in os.listdir(channel_dir_path):
+            filepath = os.path.join(channel_dir_path, filename)
+            if filename.startswith('.') and '.tmp.' in filename:
+                self._remove_cache_file(filepath, 'orphaned temporary file')
+                continue
+
+            if not filename.endswith('.json'):
+                continue
+
+            file_date_str = filename.removesuffix('.json')
+            try:
+                file_date = datetime.strptime(file_date_str, '%Y%m%d').date()
+            except ValueError:
+                logger.debug(f"Skipping non-date named file in cache: {filename}")
+                continue
+
+            if (not self.keep_past_cache and file_date < earliest_relevant_date) or file_date > latest_relevant_date:
+                self._remove_cache_file(filepath, 'outdated cache file')
 
     def _proactive_cache_cleanup(self) -> None:
         """
@@ -1926,62 +2036,42 @@ class TvsLeanScraper:
         - Deleting channel-specific subdirectories that are empty.
         - Deleting channel-specific subdirectories for channels that are no longer targeted.
         - Deleting daily JSON cache files for dates beyond MAX_DAYS_TO_SCRAPE from the current date.
-        - Deleting daily JSON cache files for past days if --keep-past-cache is not set.
+        - Deleting daily JSON cache files for past days if --cache-keep is not set.
         - Deleting any orphaned temporary .tmp.* files within the cache directory structure.
         """
         logger.info("Starting proactive cache cleanup.")
-        current_date = datetime.now().date()
+        if not os.path.exists(self.processed_data_cache_base_dir):
+            logger.info("Proactive cache cleanup completed.")
+            return
 
+        current_date = datetime.now().date()
         earliest_relevant_date = current_date - timedelta(days=1)
         latest_relevant_date = current_date + timedelta(days=MAX_DAYS_TO_SCRAPE - 1)
 
-        if os.path.exists(self.processed_data_cache_base_dir):
-            for channel_dir_name in os.listdir(self.processed_data_cache_base_dir):
-                channel_dir_path = os.path.join(self.processed_data_cache_base_dir, channel_dir_name)
-                if os.path.isdir(channel_dir_path):
-                    if not os.listdir(channel_dir_path):
-                        try:
-                            os.rmdir(channel_dir_path)
-                            logger.debug(f"Removed empty cache directory: {channel_dir_path}")
-                        except OSError as e:
-                            logger.warning(f"Failed to remove empty cache directory {channel_dir_path}: {e}")
-                        continue
+        for entry_name in os.listdir(self.processed_data_cache_base_dir):
+            entry_path = os.path.join(self.processed_data_cache_base_dir, entry_name)
+            if not os.path.isdir(entry_path):
+                if entry_name.startswith('.') and '.tmp.' in entry_name:
+                    self._remove_cache_file(entry_path, 'orphaned temporary file (top-level)')
+                continue
 
-                    if self.target_sourceids and channel_dir_name.lower() not in self.target_sourceids:
-                        logger.debug(f"Removing cache directory for non-targeted channel: {channel_dir_name} at {channel_dir_path}")
-                        try:
-                            shutil.rmtree(channel_dir_path)
-                        except OSError as e:
-                            logger.error(f"Failed to remove cache directory for non-targeted channel {channel_dir_path}: {e}")
-                        continue
+            if not os.listdir(entry_path):
+                try:
+                    os.rmdir(entry_path)
+                    logger.debug(f"Removed empty cache directory: {entry_path}")
+                except OSError as e:
+                    logger.warning(f"Failed to remove empty cache directory {entry_path}: {e}")
+                continue
 
-                    for filename in os.listdir(channel_dir_path):
-                        filepath = os.path.join(channel_dir_path, filename)
-                        if filename.endswith('.json'):
-                            file_date_str = filename.replace('.json', '')
-                            try:
-                                file_date = datetime.strptime(file_date_str, '%Y%m%d').date()
-                                if (not self.keep_past_cache and file_date < earliest_relevant_date) or \
-                                   file_date > latest_relevant_date:
-                                    logger.debug(f"Deleting outdated cache file: {filepath}")
-                                    try:
-                                        os.remove(filepath)
-                                    except OSError as e:
-                                        logger.warning(f"Failed to delete outdated cache file {filepath}: {e}")
-                            except ValueError:
-                                logger.debug(f"Skipping non-date named file in cache: {filename}")
-                        elif filename.startswith('.') and '.tmp.' in filename:
-                            logger.debug(f"Deleting orphaned temporary file: {filepath}")
-                            try:
-                                os.remove(filepath)
-                            except OSError as e:
-                                logger.warning(f"Failed to delete orphaned temporary file {filepath}: {e}")
-                elif channel_dir_path.startswith('.') and '.tmp.' in channel_dir_path:
-                    logger.debug(f"Deleting orphaned temporary file (top-level): {channel_dir_path}")
-                    try:
-                        os.remove(channel_dir_path)
-                    except OSError as e:
-                        logger.warning(f"Failed to delete orphaned temporary file {channel_dir_path}: {e}")
+            if self.target_sourceids and entry_name.lower() not in self.target_sourceids:
+                logger.debug(f"Removing cache directory for non-targeted channel: {entry_name} at {entry_path}")
+                try:
+                    shutil.rmtree(entry_path)
+                except OSError as e:
+                    logger.error(f"Failed to remove cache directory for non-targeted channel {entry_path}: {e}")
+                continue
+
+            self._cleanup_channel_cache_dir(entry_path, earliest_relevant_date, latest_relevant_date)
 
         logger.info("Proactive cache cleanup completed.")
 
@@ -2127,6 +2217,170 @@ def _build_image_url_with_params(original_url: str, target_width: int) -> str:
     return parsed_url._replace(query=new_query_string).geturl()
 
 
+def _append_xmltv_credits(programme_elem: lxml.etree._Element, item: dict[str, Any]) -> None:
+    """
+    Appends an XMLTV ``<credits>`` element to a programme element when credits are present.
+
+    :param programme_elem: Parent XMLTV ``<programme>`` element.
+    :type programme_elem: lxml.etree._Element
+    :param item: Program item dictionary containing credit fields.
+    :type item: dict[str, Any]
+    :returns: None
+    :rtype: None
+    """
+    has_credits = any(
+        item.get(key)
+        for key in ('director', 'cast', 'screenplay', 'presenter', 'commentator', 'guest')
+    )
+    if not has_credits:
+        return
+
+    credits_elem = lxml.etree.SubElement(programme_elem, 'credits')
+
+    if item.get('director'):
+        director_elem = lxml.etree.SubElement(credits_elem, 'director')
+        director_elem.text = item['director']
+
+    if item.get('cast'):
+        for entry in (c.strip() for c in item['cast'].split(',') if c.strip()):
+            match: re.Match[str] | None = re_cast_entry_match.match(entry)
+            if match:
+                actor_elem = lxml.etree.SubElement(credits_elem, 'actor', role=match.group(2).strip())
+                actor_elem.text = match.group(1).strip()
+            else:
+                actor_elem = lxml.etree.SubElement(credits_elem, 'actor')
+                actor_elem.text = entry
+
+    for item_key, xml_tag in (('screenplay', 'writer'), ('music', 'composer')):
+        if item.get(item_key):
+            for name in (entry.strip() for entry in item[item_key].split(',') if entry.strip()):
+                credit_elem = lxml.etree.SubElement(credits_elem, xml_tag)
+                credit_elem.text = name
+
+    for role_tag in ('presenter', 'commentator', 'guest'):
+        if item.get(role_tag):
+            for person_name in item[role_tag]:
+                credit_elem = lxml.etree.SubElement(credits_elem, role_tag)
+                credit_elem.text = person_name
+
+
+def _append_xmltv_programme(
+    tv_element: lxml.etree._Element,
+    item: dict[str, Any],
+    image_sizes: dict[int, str],
+) -> None:
+    """
+    Appends a single XMLTV ``<programme>`` element to the root ``<tv>`` element.
+
+    :param tv_element: Root XMLTV ``<tv>`` element.
+    :type tv_element: lxml.etree._Element
+    :param item: Program item dictionary to serialize.
+    :type item: dict[str, Any]
+    :param image_sizes: Mapping of target pixel widths to XMLTV ``size`` attribute values.
+    :type image_sizes: dict[int, str]
+    :returns: None
+    :rtype: None
+    """
+    start_time_xmltv: str | None = item.get('starttime_xmltv')
+    stop_time_xmltv: str | None = item.get('endtime_xmltv')
+
+    if not start_time_xmltv or not item.get('sourceid') or not item.get('title'):
+        logger.warning(f"Skipping program due to missing essential data: {item.get('title', 'N/A')} on {item.get('channelname', 'N/A')}")
+        return
+
+    programme_attrib: dict[str, str] = {
+        'start': start_time_xmltv,
+        'channel': f"{item['sourceid'].lower()}.tvs",
+    }
+    if stop_time_xmltv:
+        programme_attrib['stop'] = stop_time_xmltv
+
+    programme_elem = lxml.etree.SubElement(tv_element, 'programme', **programme_attrib)
+
+    title_elem = lxml.etree.SubElement(programme_elem, 'title')
+    title_elem.text = item['title']
+
+    if item.get('original_title'):
+        original_title_elem = lxml.etree.SubElement(programme_elem, 'title', lang='vo')  # "lang='vo'" means "Version Original"
+        original_title_elem.text = item['original_title']
+
+    if item.get('subtitle') is not None:
+        subtitle_elem = lxml.etree.SubElement(programme_elem, 'sub-title')
+        subtitle_elem.text = item['subtitle']
+
+    for desc_key in ('shortdescription', 'longdescription'):
+        if item.get(desc_key):
+            desc_elem = lxml.etree.SubElement(programme_elem, 'desc')
+            desc_elem.text = item[desc_key]
+
+    _append_xmltv_credits(programme_elem, item)
+
+    if item.get('year'):
+        date_elem = lxml.etree.SubElement(programme_elem, 'date')
+        date_elem.text = str(item['year'])
+
+    raw_categories = item.get('category') or item.get('genre')
+    if raw_categories:
+        for category in (c.strip() for c in raw_categories.split(',') if c.strip()):
+            category_elem = lxml.etree.SubElement(programme_elem, 'category')
+            category_elem.text = category
+
+    if item.get('keyword'):
+        keyword_elem = lxml.etree.SubElement(programme_elem, 'keyword')
+        keyword_elem.text = item['keyword']
+
+    if item.get('duration') is not None:
+        length_elem = lxml.etree.SubElement(programme_elem, 'length', units='minutes')
+        length_elem.text = str(round(item['duration'] / 60))
+
+    if item.get('link'):
+        url_elem = lxml.etree.SubElement(programme_elem, 'url')
+        url_elem.text = item['link']
+
+    if item.get('country'):
+        country_elem = lxml.etree.SubElement(programme_elem, 'country')
+        country_elem.text = item['country']
+
+    if item.get('episode_num') is not None and item.get('season_num') is not None:
+        episode_num_elem = lxml.etree.SubElement(programme_elem, 'episode-num', system='onscreen')
+        episode_num_elem.text = f"S{item['season_num']:02d}E{item['episode_num']:02d}"
+
+    if item.get('parentalrating') is not None:
+        rating_elem = lxml.etree.SubElement(programme_elem, 'rating', system='FSK')
+        value_elem = lxml.etree.SubElement(rating_elem, 'value')
+        value_elem.text = str(item['parentalrating'])
+
+    if item.get('numrating') is not None:
+        star_rating_elem = lxml.etree.SubElement(programme_elem, 'star-rating', system='TVSpielfilm')
+        value_elem = lxml.etree.SubElement(star_rating_elem, 'value')
+        value_elem.text = f"{item['numrating']} / 3"
+
+    if item.get('imdbrating'):
+        imdb_star_rating_elem = lxml.etree.SubElement(programme_elem, 'star-rating', system='IMDB')
+        value_elem = lxml.etree.SubElement(imdb_star_rating_elem, 'value')
+        value_elem.text = f"{item['imdbrating']} / 10"
+
+    for review_key, review_source in (
+        ('txtrating', 'Rating Conclusion'),
+        ('rating_cleaned', 'Rating by Genre'),
+        ('tipp', 'Tipp'),
+    ):
+        if item.get(review_key):
+            review_elem = lxml.etree.SubElement(
+                programme_elem,
+                'review',
+                type='text',
+                source=review_source,
+                reviewer='TVSpielfilm',
+            )
+            review_elem.text = item[review_key]
+
+    if item.get('image_url'):
+        for width, size_attr_value in image_sizes.items():
+            image_elem = lxml.etree.SubElement(programme_elem, 'image', size=size_attr_value, orient='L', system='TVSpielfilm')
+            image_elem.text = _build_image_url_with_params(item['image_url'], width)
+
+
 def generate_xmltv(data_list: list[dict[str, Any]], output_file: str, xmltv_timezone: str = DEFAULT_TIMEZONE) -> None:
     """
     Generates an XMLTV-compliant XML file from the scraped data using lxml.etree.
@@ -2134,7 +2388,7 @@ def generate_xmltv(data_list: list[dict[str, Any]], output_file: str, xmltv_time
 
     :param data_list: A list of dictionaries, each representing a program item.
                       Expected to have 'starttime_xmltv', 'endtime_xmltv', and 'rating_cleaned' fields.
-    :type data_list: List[Dict[str, Any]]
+    :type data_list: list[dict[str, Any]]
     :param output_file: The path to the output XMLTV file.
     :type output_file: str
     :param xmltv_timezone: The timezone string to use for XMLTV header and program times.
@@ -2145,16 +2399,16 @@ def generate_xmltv(data_list: list[dict[str, Any]], output_file: str, xmltv_time
     """
     logger.debug(f"Generating XMLTV file: {output_file} using lxml.etree.")
 
+    if not data_list:
+        logger.warning("No program data to generate XMLTV. Output file will not be created.")
+        return
+
     channels: dict[str, dict[str, str]] = {}
     for item in data_list:
         sourceid: str | None = item.get('sourceid')
         channelname: str | None = item.get('channelname')
         if sourceid and sourceid not in channels and channelname:
             channels[sourceid] = {'name': channelname}
-
-    if not data_list:
-        logger.warning("No program data to generate XMLTV. Output file will not be created.")
-        return
 
     try:
         target_tz = ZoneInfo(xmltv_timezone)
@@ -2171,162 +2425,18 @@ def generate_xmltv(data_list: list[dict[str, Any]], output_file: str, xmltv_time
         **{
             'source-info-name': _sanitize_xml_string('TVSpielfilm.de') or '',
             'source-info-url': _sanitize_xml_string(f'{BASE_URL}/') or '',
-            'generator-info-name': _sanitize_xml_string('TVSpielfilm-Scraper/1.0') or ''
-        }
+            'generator-info-name': _sanitize_xml_string('TVSpielfilm-Scraper/1.0') or '',
+        },
     )
 
     for sourceid, channel_info in sorted(channels.items()):
-        robust_channel_id: str = f"{sourceid.lower()}.tvs"
-        channel_elem = lxml.etree.SubElement(tv_element, 'channel', id=robust_channel_id)
+        channel_elem = lxml.etree.SubElement(tv_element, 'channel', id=f"{sourceid.lower()}.tvs")
         display_name_elem = lxml.etree.SubElement(channel_elem, 'display-name')
         display_name_elem.text = channel_info['name']
 
-    image_sizes_to_generate = {
-        150: '1',
-        300: '2',
-        600: '3'
-    }
-
+    image_sizes_to_generate = {150: '1', 300: '2', 600: '3'}
     for item in data_list:
-        start_time_xmltv: str | None = item.get('starttime_xmltv')
-        stop_time_xmltv: str | None = item.get('endtime_xmltv')
-
-        if not start_time_xmltv or not item.get('sourceid') or not item.get('title'):
-            logger.warning(f"Skipping program due to missing essential data: {item.get('title', 'N/A')} on {item.get('channelname', 'N/A')}")
-            continue
-
-        robust_channel_id = f"{item['sourceid'].lower()}.tvs"
-        programme_attrib: dict[str, str] = {
-            'start': start_time_xmltv,
-            'channel': robust_channel_id
-        }
-        if stop_time_xmltv:
-            programme_attrib['stop'] = stop_time_xmltv
-
-        programme_elem = lxml.etree.SubElement(tv_element, 'programme', **programme_attrib)
-
-        title_elem = lxml.etree.SubElement(programme_elem, 'title')
-        title_elem.text = item['title']
-
-        if item.get('original_title'):
-            original_title_elem = lxml.etree.SubElement(programme_elem, 'title', lang='vo')     # In this case, "lang='vo'" means "Version Original"
-            original_title_elem.text = item['original_title']
-
-        if item.get('subtitle') is not None:
-            subtitle_elem = lxml.etree.SubElement(programme_elem, 'sub-title')
-            subtitle_elem.text = item['subtitle']
-
-        if item.get('shortdescription'):
-            short_desc_elem = lxml.etree.SubElement(programme_elem, 'desc')
-            short_desc_elem.text = item['shortdescription']
-
-        if item.get('longdescription'):
-            long_desc_elem = lxml.etree.SubElement(programme_elem, 'desc')
-            long_desc_elem.text = item['longdescription']
-
-        has_credits = any([
-            item.get('director'), item.get('cast'), item.get('screenplay'),
-            item.get('presenter'), item.get('commentator'), item.get('guest')
-        ])
-
-        if has_credits:
-            credits_elem = lxml.etree.SubElement(programme_elem, 'credits')
-
-            if item.get('director'):
-                director_elem = lxml.etree.SubElement(credits_elem, 'director')
-                director_elem.text = item['director']
-
-            if item.get('cast'):
-                cast_entries: list[str] = [c.strip() for c in item['cast'].split(',') if c.strip()]
-                for entry in cast_entries:
-                    match: re.Match[str] | None = re_cast_entry_match.match(entry)
-                    if match:
-                        actor_name: str = match.group(1).strip()
-                        actor_role: str = match.group(2).strip()
-                        actor_elem = lxml.etree.SubElement(credits_elem, 'actor', role=actor_role)
-                        actor_elem.text = actor_name
-                    else:
-                        actor_elem = lxml.etree.SubElement(credits_elem, 'actor')
-                        actor_elem.text = entry
-
-            for item_key, xml_tag in (('screenplay', 'writer'), ('music', 'composer')):
-                if item.get(item_key):
-                    for name in (entry.strip() for entry in item[item_key].split(',') if entry.strip()):
-                        credit_elem = lxml.etree.SubElement(credits_elem, xml_tag)
-                        credit_elem.text = name
-
-            for role_tag in ('presenter', 'commentator', 'guest'):
-                if item.get(role_tag):
-                    for person_name in item[role_tag]:
-                        credit_elem = lxml.etree.SubElement(credits_elem, role_tag)
-                        credit_elem.text = person_name
-
-        if item.get('year'):
-            date_elem = lxml.etree.SubElement(programme_elem, 'date')
-            date_elem.text = str(item['year'])
-
-        raw_categories = item.get('category') or item.get('genre')
-        if raw_categories:
-            for category in (c.strip() for c in raw_categories.split(',') if c.strip()):
-                category_elem = lxml.etree.SubElement(programme_elem, 'category')
-                category_elem.text = category
-
-        if item.get('keyword'):
-            keyword_elem = lxml.etree.SubElement(programme_elem, 'keyword')
-            keyword_elem.text = item['keyword']
-
-        if item.get('duration') is not None:
-            length_minutes: int = round(item['duration'] / 60)
-            length_elem = lxml.etree.SubElement(programme_elem, 'length', units='minutes')
-            length_elem.text = str(length_minutes)
-
-        if item.get('link'):
-            url_elem = lxml.etree.SubElement(programme_elem, 'url')
-            url_elem.text = item['link']
-
-        if item.get('country'):
-            country_elem = lxml.etree.SubElement(programme_elem, 'country')
-            country_elem.text = item['country']
-
-        if item.get('episode_num') is not None and item.get('season_num') is not None:
-            episode_num_elem = lxml.etree.SubElement(programme_elem, 'episode-num', system='onscreen')
-            episode_num_elem.text = f"S{item['season_num']:02d}E{item['episode_num']:02d}"
-
-        if item.get('parentalrating') is not None:
-            rating_elem = lxml.etree.SubElement(programme_elem, 'rating', system='FSK')
-            value_elem = lxml.etree.SubElement(rating_elem, 'value')
-            value_elem.text = str(item['parentalrating'])
-
-        if item.get('numrating') is not None:
-            star_rating_elem = lxml.etree.SubElement(programme_elem, 'star-rating', system='TVSpielfilm')
-            value_elem = lxml.etree.SubElement(star_rating_elem, 'value')
-            value_elem.text = f"{item['numrating']} / 3"
-
-        if item.get('imdbrating'):
-            imdb_star_rating_elem = lxml.etree.SubElement(programme_elem, 'star-rating', system='IMDB')
-            value_elem = lxml.etree.SubElement(imdb_star_rating_elem, 'value')
-            value_elem.text = f"{item['imdbrating']} / 10"
-
-        if item.get('txtrating'):
-            review_elem = lxml.etree.SubElement(programme_elem, 'review', type='text', source='Rating Conclusion', reviewer='TVSpielfilm')
-            review_elem.text = item['txtrating']
-
-        if item.get('rating_cleaned'):
-            review_detailed_elem = lxml.etree.SubElement(programme_elem, 'review', type='text', source='Rating by Genre', reviewer='TVSpielfilm')
-            review_detailed_elem.text = item['rating_cleaned']
-
-        if item.get('tipp'):
-            review_tipp_elem = lxml.etree.SubElement(programme_elem, 'review', type='text', source='Tipp', reviewer='TVSpielfilm')
-            review_tipp_elem.text = item['tipp']
-
-        if item.get('image_url'):
-            for width, size_attr_value in image_sizes_to_generate.items():
-                processed_image_url = _build_image_url_with_params(
-                    item['image_url'],
-                    width
-                )
-                image_elem = lxml.etree.SubElement(programme_elem, 'image', size=size_attr_value, orient='L', system='TVSpielfilm')
-                image_elem.text = processed_image_url
+        _append_xmltv_programme(tv_element, item, image_sizes_to_generate)
 
     tree = lxml.etree.ElementTree(tv_element)
 
