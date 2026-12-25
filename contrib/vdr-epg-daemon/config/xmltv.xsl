@@ -414,13 +414,15 @@
     <!-- Named template for category mapping -->
     <xsl:template name="mapping">
         <xsl:param name="str" />
-        <xsl:variable name="value_lower" select="translate($str,'ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖU', 'abcdefghijklmnopqrstuvwxyzäöü')" />
+        <xsl:variable name="uppercase" select="'ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÜ'" />
+        <xsl:variable name="lowercase" select="'abcdefghijklmnopqrstuvwxyzäöü'" />
+        <xsl:variable name="value_lower" select="translate($str, $uppercase, $lowercase)" />
         
         <xsl:variable name="temp_mapped_category_name">
             <xsl:for-each select="$category_mapping">
                 <xsl:variable name="current_category_name" select="@name"/>
                 <xsl:for-each select="contains">
-                    <xsl:variable name="keyword_lower" select="translate(.,'ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖU', 'abcdefghijklmnopqrstuvwxyzäöü')" />
+                    <xsl:variable name="keyword_lower" select="translate(., $uppercase, $lowercase)" />
                     <xsl:if test="contains($value_lower, $keyword_lower)">
                         <xsl:value-of select="$current_category_name"/>
                         <xsl:text>@@STOP_PROCESSING_CATEGORY@@</xsl:text> <!-- Marker to stop further processing for this input -->

@@ -42,7 +42,7 @@ declare -a extraArgs
 join() {
 	local IFS="$1"
 	shift
-	if [ "$#" -gt 0 ]; then
+	if [[ "$#" -gt 0 ]]; then
 		printf '%s' "$1"
 		shift
 		for arg in "$@"; do
@@ -76,7 +76,7 @@ log_message() {
 		syslogPrio='user.notice'
 	fi
 
-	if [ "$syslogEnable" = true ]; then
+	if [[ "$syslogEnable" == true ]]; then
 		logger -t "$syslogIdent" -p "$syslogPrio" "$msg"
 	else
 		printf '%s\n' "$msg"
@@ -86,7 +86,7 @@ log_message() {
 # config file
 runTVSconfigFile="${runTVSconfigFile:-"/etc/epgd/run-tvs-scraper.conf"}"
 
-if [ -r "$runTVSconfigFile" ]; then
+if [[ -r "$runTVSconfigFile" ]]; then
 	runTVSconfigFile="$(readlink -e "$runTVSconfigFile")"
 	# shellcheck source=/dev/null
 	source "$runTVSconfigFile"
@@ -94,7 +94,7 @@ if [ -r "$runTVSconfigFile" ]; then
 fi
 
 # Dummy mode
-if [ "$dummyMode" = true ]; then
+if [[ "$dummyMode" == true ]]; then
 	log_message 'Dummy mode enabled... Exit now'
 	exit 0
 fi
@@ -109,14 +109,14 @@ if declare -p extraArgs &>/dev/null; then
 fi
 
 # Check config file
-if [ ! -r "$epgdConf" ]; then
+if [[ ! -r "$epgdConf" ]]; then
   log_message 'ERROR: Configuration file "%s" not found or unreadable.' "$epgdConf" >&2
   exit 1
 fi
 
 # Determine outFile path
 # If outFile is already set (e.g., via initial config), use it.
-if [ -z "$outFile" ]; then
+if [[ -z "$outFile" ]]; then
 	# If outFile is not set, try to extract 'xmltv.input' value from epgdConf
 	outFileConfValue=$(grep -E '^[[:space:]]*xmltv.input[[:space:]]*=' "$epgdConf" | \
 						sed -E 's/^[[:space:]]*xmltv.input[[:space:]]*=[[:space:]]*(.*)[[:space:]]*$/\1/' | \
@@ -129,26 +129,26 @@ log_message 'Using output file: %s' "$outFile"
 # Check if output directory exists and is writable
 outputDir=$(dirname "${outFile}")
 
-if [ ! -d "$outputDir" ]; then
+if [[ ! -d "$outputDir" ]]; then
 	log_message 'WARNING: Output directory "%s" does not exist and is being created.' "$outputDir" >&2
 	mkdir -p "$outputDir"
-elif [ ! -w "$outputDir" ]; then
+elif [[ ! -w "$outputDir" ]]; then
 	log_message 'ERROR: Output directory "%s" is not writable.' "$outputDir" >&2
 	exit 1
 fi
 
 # Check if output file exists and is writable, or if it can be created
-if [ -f "$outFile" ] && [ ! -w "$outFile" ]; then
+if [[ -f "$outFile" && ! -w "$outFile" ]]; then
 	log_message 'ERROR: Output file "%s" exists but is not writable.' "$outFile" >&2
 	exit 1
 fi
 
 # Check if cache directory exists and is writable
-if [ ! -d "$cacheDir" ]; then
+if [[ ! -d "$cacheDir" ]]; then
 	log_message 'WARNING: The cache directory "%s" does not exist and is being created.' "$cacheDir" >&2
 	mkdir -p "$cacheDir"
 fi
-if [ ! -w "$cacheDir" ]; then
+if [[ ! -w "$cacheDir" ]]; then
 	log_message 'ERROR: Cache directory "%s" is not writable.' "$cacheDir" >&2
 	exit 1
 fi
@@ -208,12 +208,12 @@ UpdateTimeMinutes=$((UpdateTime * 60))
 # By default, we assume an update is NOT needed.
 updateNeeded=false
 
-if [ "$alwaysUpdate" = true ]; then
+if [[ "$alwaysUpdate" == true ]]; then
 	log_message 'Update is enforced.'
 	updateNeeded=true
 else
 	# 1. Condition: Does the output file NOT exist? Then an update is needed.
-	if [ ! -f "$outFile" ]; then
+	if [[ ! -f "$outFile" ]]; then
 		log_message 'Output file "%s" does not exist. Update needed.' "$outFile"
 		updateNeeded=true
 	# 2. Condition: Does the output file exist, but is it older than 'UpdateTime' hours?
@@ -223,7 +223,7 @@ else
 		updateNeeded=true
 	# 3. Condition: Is the mapping file newer than the output file?
 	#    This is important to react to mapping changes.
-	elif [ "$chMap" -nt "$outFile" ]; then
+	elif [[ "$chMap" -nt "$outFile" ]]; then
 		log_message 'Mapping file "%s" is newer than output file "%s". Update needed.' "$chMap" "$outFile"
 		updateNeeded=true
 	else
@@ -233,7 +233,7 @@ else
 fi
 
 # Extract channel IDs
-if [ ! -f "$chMap" ]; then
+if [[ ! -f "$chMap" ]]; then
 	log_message 'ERROR: Channel map file "%s" not found.' "$chMap" >&2
 	exit 1
 fi
@@ -242,19 +242,28 @@ mapfile -t channelIDsArray < <(grep '^xmltv:' "$chMap" | sed -E "s/^xmltv:([^.]+
 
 # Join channel IDs with a comma
 joinedChannelIDs=""
-if [ "${#channelIDsArray[@]}" -gt 0 ]; then
+if [[ "${#channelIDsArray[@]}" -gt 0 ]]; then
 	joinedChannelIDs=$(join ',' "${channelIDsArray[@]}")
 fi
 
 # Execute tvs-scraper if an update is needed and channel IDs are found
-if [ "$updateNeeded" = true ]; then
-	if [ -n "$joinedChannelIDs" ]; then
+if [[ "$updateNeeded" == true ]]; then
+	if [[ -n "$joinedChannelIDs" ]]; then
 		log_message 'Executing tvs-scraper for IDs: %s' "${joinedChannelIDs}"
-		if [ "$syslogEnable" = true ]; then
-			"$tvsScraperPath" --channel-ids "${joinedChannelIDs}" --output-format xmltv --days "${days}" --days-update "${daysUpdate}" --output-file "${outFile}" --cache-dir "${cacheDir}" --log-syslog --log-syslog-tag "${syslogIdent}" --log-level "${logLevel}" "${extraScriptArgs[@]}"
-		else
-			"$tvsScraperPath" --channel-ids "${joinedChannelIDs}" --output-format xmltv --days "${days}" --days-update "${daysUpdate}" --output-file "${outFile}" --cache-dir "${cacheDir}" --log-level "${logLevel}" "${extraScriptArgs[@]}"
+		declare -a scraperArgs=(
+			--channel-ids "${joinedChannelIDs}"
+			--output-format xmltv
+			--days "${days}"
+			--days-update "${daysUpdate}"
+			--output-file "${outFile}"
+			--cache-dir "${cacheDir}"
+			--log-level "${logLevel}"
+		)
+		if [[ "$syslogEnable" == true ]]; then
+			scraperArgs+=(--log-syslog --log-syslog-tag "${syslogIdent}")
 		fi
+		scraperArgs+=("${extraScriptArgs[@]}")
+		"$tvsScraperPath" "${scraperArgs[@]}"
 	else
 		log_message 'No XMLTV channel IDs found in "%s". tvs-scraper will not be executed.' "$chMap"
 	fi

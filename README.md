@@ -116,11 +116,11 @@ The scraper is controlled via the command line with various arguments.
 
 * `--log-level <LEVEL>`: Sets the logging level (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`). Default: `WARNING`.
 
-* `--verbose`: Enables DEBUG logging output (overrides `--log-level` to `DEBUG`).
+* `--log-verbose`: Enables DEBUG logging output (overrides `--log-level` to `DEBUG`).
 
-* `--use-syslog`: Sends log output to syslog.
+* `--log-syslog`: Sends log output to syslog.
 
-* `--syslog-tag <TAG>`: Identifier (tag) to use for syslog messages. Default: `tvs-scraper`.
+* `--log-syslog-tag <TAG>`: Identifier (tag) to use for syslog messages. Default: `tvs-scraper`.
 
 * `--cache-dir <PATH>`: Specifies a custom directory for cache files. Default is a subdirectory `"tvs-cache"` in the system temporary directory.
 
@@ -157,7 +157,7 @@ The scraper is controlled via the command line with various arguments.
 **Scrape specific channels (ARD, ZDF) for the next 3 days and output JSON, with detailed logging:**
 
 ```bash
-./tvs-scraper --channel-ids "ARD,ZDF" --days 3 --output-format json --output-file my_epg_data.json --verbose
+./tvs-scraper --channel-ids "ARD,ZDF" --days 3 --output-format json --output-file my_epg_data.json --log-verbose
 ```
 
 **Scrape schedule for a specific day for a channel and clear cache:**
@@ -231,7 +231,7 @@ The following methods and functions are also central to the scraper's operation:
 
 * **`_get_daily_cache_filepath` Method:** Constructs the file path for the daily schedule JSON cache.
 
-* **`_load_daily_json_cache` Method:** Loads processed JSON data from the daily data cache, along with ETag, Last-Modified, Content-Length, and the timezone it was cached with. Checks if the data is fresh based on its internal timestamp and TTL. Also deletes cache files for past days (if `--keep-past-cache` is not set) and for dates beyond `MAX_DAYS_TO_SCRAPE` from the current date.
+* **`_load_daily_json_cache` Method:** Loads processed JSON data from the daily data cache, along with ETag, Last-Modified, Content-Length, and the timezone it was cached with. Checks if the data is fresh based on its internal timestamp and TTL. Also deletes cache files for past days (if `--cache-keep` is not set) and for dates beyond `MAX_DAYS_TO_SCRAPE` from the current date.
 
 * **`_save_daily_json_cache` Method:** Saves processed JSON data to the daily data cache, including HTTP ETag, Last-Modified, Content-Length headers, and the timezone used for XMLTV time formatting.
 
@@ -247,7 +247,7 @@ Should changes occur on the TVSpielfilm.de website, the CSS selectors in the `Tv
 Ensure all dependencies listed in the [Dependencies](#dependencies) section are installed.
 
 ### Logging
-The script uses Python's standard `logging` module. You can adjust log verbosity using command-line options (`--log-level` or `--verbose`).
+The script uses Python's standard `logging` module. You can adjust log verbosity using command-line options (`--log-level` or `--log-verbose`).
 
 ### Contribution
 Contributions are welcome! Please feel free to open issues for bug reports or feature requests, or submit pull requests with improvements.
