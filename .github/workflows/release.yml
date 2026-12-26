@@ -1,15 +1,30 @@
 # ====================================================================
 # GitHub Actions Workflow: Release
-# Purpose: Stamps __version__, validates tvs-scraper, builds a commit
-#          changelog, and publishes a GitHub Release on version tags.
+# Purpose: Detects __version__ changes in `tvs-scraper` on `main`
+#          (or manual workflow_dispatch), validates and packages the
+#          release archive, builds a commit changelog, and creates
+#          the Git tag and GitHub Release.
 # ====================================================================
 
 name: Release
 
 on:
   push:
-    tags:
-      - 'v*.*'
+    branches:
+      - main
+    paths:
+      - 'tvs-scraper'
+  workflow_dispatch:
+    inputs:
+      release_type:
+        description: 'Release type (auto derives from __version__ in tvs-scraper)'
+        required: true
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - prerelease
+          - release
 
 concurrency:
   group: release-${{ github.ref }}
@@ -19,8 +34,118 @@ permissions:
   contents: read
 
 jobs:
+  detect:
+    name: Detect Release Version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      should_release: ${{ steps.version_check.outputs.should_release }}
+      release_type: ${{ steps.version_check.outputs.release_type }}
+      version: ${{ steps.version_check.outputs.version }}
+      display_date: ${{ steps.version_check.outputs.display_date }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Determine release metadata
+        id: version_check
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          INPUT_RELEASE_TYPE: ${{ github.event.inputs.release_type }}
+        run: |
+          set -euo pipefail
+
+          extract_version() {
+            python3 -c '
+          import ast, sys
+          tree = ast.parse(sys.stdin.read())
+          for node in tree.body:
+              if (
+                  isinstance(node, ast.AnnAssign)
+                  and isinstance(node.target, ast.Name)
+                  and node.target.id == "__version__"
+                  and node.value is not None
+              ):
+                  print(ast.literal_eval(node.value))
+                  break
+              if isinstance(node, ast.Assign):
+                  for target in node.targets:
+                      if isinstance(target, ast.Name) and target.id == "__version__":
+                          print(ast.literal_eval(node.value))
+                          raise SystemExit(0)
+          '
+          }
+
+          NEW_VERSION=$(extract_version < tvs-scraper)
+          if [ -z "$NEW_VERSION" ]; then
+            echo "::error::Could not extract '__version__' from tvs-scraper."
+            exit 1
+          fi
+
+          if [ "$EVENT_NAME" = "push" ] && [ "$NEW_VERSION" = "0.0.0-dev" ]; then
+            echo "::notice::__version__ is still placeholder '0.0.0-dev'; skipping automated release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$EVENT_NAME" = "push" ]; then
+            if [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              echo "::notice::Previous commit ($BEFORE_SHA) unavailable; skipping automated release."
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            OLD_VERSION=$(git show "${BEFORE_SHA}:tvs-scraper" 2>/dev/null | extract_version || true)
+            echo "Detected __version__ change: '${OLD_VERSION}' -> '${NEW_VERSION}'"
+
+            if [ "$OLD_VERSION" = "$NEW_VERSION" ]; then
+              echo "::notice::__version__ unchanged (${NEW_VERSION}); skipping release."
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_RELEASE_TYPE" ] && [ "$INPUT_RELEASE_TYPE" != "auto" ]; then
+            RELEASE_TYPE="$INPUT_RELEASE_TYPE"
+          elif [[ "$NEW_VERSION" == *-* ]]; then
+            RELEASE_TYPE="prerelease"
+          else
+            RELEASE_TYPE="release"
+          fi
+
+          if [ "$RELEASE_TYPE" = "release" ] && [[ "$NEW_VERSION" == *-* ]]; then
+            echo "::error::Cannot publish a final release from pre-release version '${NEW_VERSION}'. Remove the '-...' suffix in tvs-scraper or choose 'prerelease'."
+            exit 1
+          fi
+
+          if [ "$EVENT_NAME" = "push" ] && git rev-parse -q --verify "refs/tags/v${NEW_VERSION}" >/dev/null 2>&1; then
+            echo "::notice::Tag v${NEW_VERSION} already exists; skipping automated release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          DISPLAY_DATE=$(date -u +'%Y-%m-%d %H:%M UTC')
+
+          {
+            echo "should_release=true"
+            echo "release_type=${RELEASE_TYPE}"
+            echo "version=${NEW_VERSION}"
+            echo "display_date=${DISPLAY_DATE}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Prepared ${RELEASE_TYPE} for v${NEW_VERSION}"
+
   release:
-    name: Validate, Changelog, and Release
+    name: Validate, Package, Tag, and Release
+    needs: detect
+    if: needs.detect.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -32,69 +157,34 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      - name: Determine release metadata
-        id: meta
-        shell: bash
-        run: |
-          set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
-
-          if [[ "$VERSION" == *-* ]]; then
-            IS_PRERELEASE="true"
-          else
-            IS_PRERELEASE="false"
-          fi
-
-          DISPLAY_DATE=$(date -u +'%Y-%m-%d %H:%M UTC')
-
-          {
-            echo "version=${VERSION}"
-            echo "is_prerelease=${IS_PRERELEASE}"
-            echo "display_date=${DISPLAY_DATE}"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Stamp __version__ and validate artifact
+      - name: Validate and package release
         shell: bash
         env:
-          NEW_VERSION: ${{ steps.meta.outputs.version }}
+          VERSION: ${{ needs.detect.outputs.version }}
         run: |
           set -euo pipefail
-          python3 - <<'EOF'
-          import os
-          import re
-          from pathlib import Path
-
-          path = Path("tvs-scraper")
-          content = path.read_text(encoding="utf-8")
-          new_version = os.environ["NEW_VERSION"]
-          updated, count = re.subn(
-              r'^__version__: str = ".*"$',
-              f'__version__: str = "{new_version}"',
-              content,
-              count=1,
-              flags=re.MULTILINE,
-          )
-          if count != 1:
-              raise SystemExit(f"Expected 1 __version__ assignment, replaced {count}.")
-          path.write_text(updated, encoding="utf-8")
-          EOF
-
           python3 -m py_compile tvs-scraper
-          grep -Fx "__version__: str = \"${NEW_VERSION}\"" tvs-scraper
 
-          sha256sum tvs-scraper > tvs-scraper.sha256
+          STAGE_DIR="tvs-scraper-${VERSION}"
+          rm -rf "${STAGE_DIR}"
+          mkdir -p "${STAGE_DIR}"
+          cp -a tvs-scraper contrib README.md README.de.md LICENSE "${STAGE_DIR}/"
+          tar -czf "tvs-scraper-v${VERSION}.tar.gz" "${STAGE_DIR}"
+          rm -rf "${STAGE_DIR}"
+
+          sha256sum "tvs-scraper-v${VERSION}.tar.gz" tvs-scraper > SHA256SUMS
 
       - name: Get Last Git Tag
         id: get_last_tag
         shell: bash
         env:
-          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+          RELEASE_TYPE: ${{ needs.detect.outputs.release_type }}
         run: |
           set -euo pipefail
           ALL_TAGS=$(git tag --sort=-creatordate)
           CURRENT_HEAD_TAG=$(git tag --points-at HEAD)
 
-          if [ "$IS_PRERELEASE" = "true" ]; then
+          if [ "$RELEASE_TYPE" = "prerelease" ]; then
             CANDIDATE_TAGS="$ALL_TAGS"
           else
             CANDIDATE_TAGS=$(printf "%s\n" "$ALL_TAGS" | grep -Evi -- '-(alpha|beta|rc|pre)' || true)
@@ -125,18 +215,21 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          name: "Release v${{ steps.meta.outputs.version }}"
+          tag_name: "v${{ needs.detect.outputs.version }}"
+          target_commitish: ${{ github.sha }}
+          name: "Release v${{ needs.detect.outputs.version }}"
           body: |
             ### Release Information
-            - **Version:** `${{ steps.meta.outputs.version }}`
-            - **Build Date:** ${{ steps.meta.outputs.display_date }}
+            - **Version:** `${{ needs.detect.outputs.version }}`
+            - **Build Date:** ${{ needs.detect.outputs.display_date }}
 
             ### Changelog
             ${{ steps.build_changelog.outputs.changelog }}
           draft: false
-          prerelease: ${{ steps.meta.outputs.is_prerelease == 'true' }}
+          prerelease: ${{ needs.detect.outputs.release_type == 'prerelease' }}
           files: |
+            tvs-scraper-v${{ needs.detect.outputs.version }}.tar.gz
             tvs-scraper
-            tvs-scraper.sha256
+            SHA256SUMS
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
