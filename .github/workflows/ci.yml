@@ -29,13 +29,18 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install validation tools
-        run: python3 -m pip install --upgrade ruff pyyaml lxml
+      - name: Install validation and runtime dependencies
+        run: python3 -m pip install --upgrade ruff pyyaml lxml requests cssselect portalocker platformdirs
 
       - name: Check Python syntax and linting
         run: |
           python3 -m py_compile tvs-scraper
           ruff check tvs-scraper
+
+      - name: Smoke test CLI on Python 3.11
+        run: |
+          python3 tvs-scraper --version
+          python3 tvs-scraper --help > /dev/null
 
       - name: Check shell script
         run: |

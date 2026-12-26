@@ -27,7 +27,7 @@ import shutil
 import threading
 import time
 from argparse import RawTextHelpFormatter
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, ClassVar
 from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -43,7 +43,7 @@ from urllib3.util.retry import Retry
 
 logger = logging.getLogger(__name__)
 
-__version__: str = "1.6.1"
+__version__: str = "1.6.2"
 """
 Current version of this project (Semantic Versioning: ``MAJOR.MINOR.PATCH``).
 
@@ -372,7 +372,7 @@ class TvsHtmlParser:
                 logger.debug(f"Could not extract source_id for channel: {name} (Href: {href}). Skipping.")
         return channel_data
 
-    def parse_daily_schedule_items(self, html_content: str, channel_info: dict[str, str], current_date: datetime.date) -> list[dict[str, Any]]:
+    def parse_daily_schedule_items(self, html_content: str, channel_info: dict[str, str], current_date: date) -> list[dict[str, Any]]:
         """
         Parses the schedule for a single channel and a specific date from the HTML content.
         This method extracts basic program information and detail links/image paths.
@@ -863,7 +863,7 @@ class TvsLeanScraper:
         'image_check_final_url': None, 'image_check_status': None
     }
 
-    def __init__(self, channel_ids: str | None = None, days: int | None = None, image_size: str | None = None, check_image: bool | None = None, start_date_obj: datetime.date | None = None,
+    def __init__(self, channel_ids: str | None = None, days: int | None = None, image_size: str | None = None, check_image: bool | None = None, start_date_obj: date | None = None,
                  cache_dir_path: str | None = None, max_workers: int = DEFAULT_MAX_WORKERS, max_retries: int = DEFAULT_MAX_RETRIES,
                  channel_ids_file: str | None = None, min_request_delay: float = DEFAULT_MIN_REQUEST_DELAY,
                  max_concurrent_requests: int = DEFAULT_MAX_CONCURRENT_REQUESTS,
@@ -943,7 +943,7 @@ class TvsLeanScraper:
             logger.debug("No specific channels targeted. Crawling all found channels.")
 
         self.is_specific_date_set: bool = start_date_obj is not None
-        self.start_date: datetime.date = start_date_obj if start_date_obj else datetime.now().date()
+        self.start_date: date = start_date_obj if start_date_obj else datetime.now().date()
         
         self.days_to_scrape = int(days) if days is not None else DEFAULT_DAYS
         if self.is_specific_date_set:
@@ -1031,7 +1031,7 @@ class TvsLeanScraper:
         self.xmltv_timezone: str = xmltv_timezone if xmltv_timezone else DEFAULT_TIMEZONE
         self._make_request_cached_wrapper = functools.lru_cache(maxsize=256)(self._make_request_cached_wrapper)
 
-    def _build_schedule_url(self, channel_url: str, current_date: datetime.date) -> str:
+    def _build_schedule_url(self, channel_url: str, current_date: date) -> str:
         """
         Constructs the schedule URL for a given channel and date.
 
@@ -1306,7 +1306,7 @@ class TvsLeanScraper:
             logger.warning(f"Invalid timestamp in cache: {cached_at_str}. Error: {e}. Treating cache as stale.")
             return False
 
-    def _get_cache_filepath(self, cache_type: str, channel_id: str | None = None, date: datetime.date | None = None) -> str:
+    def _get_cache_filepath(self, cache_type: str, channel_id: str | None = None, date: date | None = None) -> str:
         """
         Constructs the file path for various cache types.
 
@@ -1409,7 +1409,7 @@ class TvsLeanScraper:
 
         return channels
 
-    def _save_daily_json_cache(self, channel_id: str, date: datetime.date, data: list[dict[str, Any]], etag: str | None = None, last_modified: str | None = None, content_length: int | None = None, xmltv_timezone_used: str | None = None, cached_at_to_use: str | None = None) -> None:
+    def _save_daily_json_cache(self, channel_id: str, date: date, data: list[dict[str, Any]], etag: str | None = None, last_modified: str | None = None, content_length: int | None = None, xmltv_timezone_used: str | None = None, cached_at_to_use: str | None = None) -> None:
         """
         Saves processed JSON data to the daily data cache, including HTTP ETag, Last-Modified,
         Content-Length headers, and the timezone used for XMLTV time formatting.
@@ -1597,7 +1597,7 @@ class TvsLeanScraper:
 
         return detail_data, new_detail_etag, new_detail_last_modified, new_detail_content_length
 
-    def _should_force_update(self, current_date: datetime.date) -> bool:
+    def _should_force_update(self, current_date: date) -> bool:
         """
         Decide if the program for the given date should be forced to update from web (with cache TTL check).
 
@@ -1612,7 +1612,7 @@ class TvsLeanScraper:
     def _fetch_schedule_with_retries(
         self,
         channel_info: dict[str, str],
-        current_date: datetime.date,
+        current_date: date,
         date_str: str,
         cached_data: list[dict[str, Any]] | None,
         cached_etag: str | None,
@@ -1813,7 +1813,7 @@ class TvsLeanScraper:
 
         return should_save_cache
 
-    def _process_channel_day_schedule(self, channel_info: dict[str, str], current_date: datetime.date) -> list[dict[str, Any]]:
+    def _process_channel_day_schedule(self, channel_info: dict[str, str], current_date: date) -> list[dict[str, Any]]:
         """
         Fetches and parses a day's schedule for a channel, with retry logic for
         application-level exceptions during schedule parsing.
@@ -1939,8 +1939,8 @@ class TvsLeanScraper:
     def _cleanup_channel_cache_dir(
         self,
         channel_dir_path: str,
-        earliest_relevant_date: datetime.date,
-        latest_relevant_date: datetime.date,
+        earliest_relevant_date: date,
+        latest_relevant_date: date,
     ) -> None:
         """
         Removes outdated daily JSON cache files and orphaned temporary files in a channel directory.
@@ -2080,12 +2080,12 @@ class TvsLeanScraper:
                     channel_num: int = i + 1
                     logger.info(f"Scraping channel: {channel['name']} (ID: {channel['source_id']}) [{channel_num}/{total_channels}]")
 
-                    channel_tasks: list[tuple[dict[str, str], datetime.date]] = []
+                    channel_tasks: list[tuple[dict[str, str], date]] = []
                     for j in range(self.days_to_scrape):
-                        current_date: datetime.date = self.start_date + timedelta(days=j)
+                        current_date: date = self.start_date + timedelta(days=j)
                         channel_tasks.append((channel, current_date))
 
-                    future_to_day_task: dict[concurrent.futures.Future, tuple[dict[str, str], datetime.date]] = {
+                    future_to_day_task: dict[concurrent.futures.Future, tuple[dict[str, str], date]] = {
                         executor.submit(self._process_channel_day_schedule, ch, date): (ch, date)
                         for ch, date in channel_tasks
                     }
@@ -2415,7 +2415,7 @@ def validate_days(value_str: str) -> int:
         return MAX_DAYS_TO_SCRAPE
     return days
 
-def validate_date(date_str: str) -> datetime.date:
+def validate_date(date_str: str) -> date:
     """
     Validates the date string and checks if it's within the allowed range.
 
