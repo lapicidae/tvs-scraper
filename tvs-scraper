@@ -43,7 +43,7 @@ from urllib3.util.retry import Retry
 
 logger = logging.getLogger(__name__)
 
-__version__: str = "1.6.2"
+__version__: str = "1.6.3"
 """
 Current version of this project (Semantic Versioning: ``MAJOR.MINOR.PATCH``).
 
@@ -926,7 +926,7 @@ class TvsLeanScraper:
                     file_content: str = f.read().strip()
                 if file_content:
                     self.target_sourceids = {cid.strip().lower() for cid in file_content.split(',') if cid.strip()}
-                    logger.info(f"Target channels from file '{channel_ids_file}': {self.target_sourceids}")
+                    logger.debug(f"Target channels from file '{channel_ids_file}': {self.target_sourceids}")
                 else:
                     logger.warning(f"Channel IDs file '{channel_ids_file}' is empty. All found channels will be crawled.")
             except FileNotFoundError:
@@ -936,7 +936,7 @@ class TvsLeanScraper:
         elif channel_ids:
             if isinstance(channel_ids, str):
                 self.target_sourceids = {cid.strip().lower() for cid in channel_ids.split(',') if cid.strip()}
-                logger.info(f"Target channels from argument: {self.target_sourceids}")
+                logger.debug(f"Target channels from argument: {self.target_sourceids}")
             else:
                 logger.warning(f"Invalid ID type for channel_ids: {type(channel_ids)}. Expected string. Crawling all found channels.")
         else:
@@ -1002,7 +1002,7 @@ class TvsLeanScraper:
         self.min_request_delay: float = min_request_delay
         self.max_schedule_retries: int = max_schedule_retries
         self.request_semaphore = threading.BoundedSemaphore(value=max_concurrent_requests)
-        logger.info(f"Max concurrent HTTP requests limited to: {max_concurrent_requests}.")
+        logger.debug(f"Max concurrent HTTP requests limited to: {max_concurrent_requests}.")
         self.last_request_time = 0.0
         self.last_request_time_lock = threading.Lock()
 
@@ -1380,7 +1380,7 @@ class TvsLeanScraper:
         else:
             logger.debug("Cache disabled. Bypassing channel list cache.")
 
-        logger.info(f"Fetching channel list from {CHANNEL_LIST_URL}")
+        logger.debug(f"Fetching channel list from {CHANNEL_LIST_URL}")
         response_content, temp_new_etag, temp_new_last_modified, temp_fetched_content_length = self.fetch_url(
             CHANNEL_LIST_URL,
             etag=cached_etag,
@@ -1520,7 +1520,7 @@ class TvsLeanScraper:
             'noimage' in final_url.lower()
         ):
             status = 'redirect'
-            logger.info(f"Image {item_id_for_log} redirected to a generic placeholder: {final_url}")
+            logger.debug(f"Image {item_id_for_log} redirected to a generic placeholder: {final_url}")
 
         return final_url, status
 
@@ -1983,9 +1983,9 @@ class TvsLeanScraper:
         - Deleting daily JSON cache files for past days if --cache-keep is not set.
         - Deleting any orphaned temporary .tmp.* files within the cache directory structure.
         """
-        logger.info("Starting proactive cache cleanup.")
+        logger.debug("Starting proactive cache cleanup.")
         if not os.path.exists(self.processed_data_cache_base_dir):
-            logger.info("Proactive cache cleanup completed.")
+            logger.debug("Proactive cache cleanup completed.")
             return
 
         current_date = datetime.now().date()
@@ -2017,7 +2017,7 @@ class TvsLeanScraper:
 
             self._cleanup_channel_cache_dir(entry_path, earliest_relevant_date, latest_relevant_date)
 
-        logger.info("Proactive cache cleanup completed.")
+        logger.debug("Proactive cache cleanup completed.")
 
 
     def run_scraper(self) -> list[dict[str, Any]]:
@@ -2099,7 +2099,7 @@ class TvsLeanScraper:
                         try:
                             items_for_day: list[dict[str, Any]] = future.result()
                             all_extracted_items.extend(items_for_day)
-                            logger.info(f"Finished processing items for {ch_info['name']} on {current_date_for_task.strftime('%Y-%m-%d')}. Extracted {len(items_for_day)} items.")
+                            logger.debug(f"Finished processing items for {ch_info['name']} on {current_date_for_task.strftime('%Y-%m-%d')}. Extracted {len(items_for_day)} items.")
                         except concurrent.futures.CancelledError:
                             logger.info(f"Task for {ch_info['name']} on {current_date_for_task.strftime('%Y-%m-%d')} was cancelled.")
                         except Exception:
@@ -2673,7 +2673,7 @@ Examples:
             syslog_handler = logging.handlers.SysLogHandler(address='/dev/log', facility=logging.handlers.SysLogHandler.LOG_USER)
             syslog_handler.setFormatter(syslog_formatter)
             logging.root.addHandler(syslog_handler)
-            logger.info(f"Logging to syslog enabled with tag: '{args.syslog_tag}'.")
+            logger.debug(f"Logging to syslog enabled with tag: '{args.syslog_tag}'.")
         except OSError as e:
             logger.error(f"Failed to set up syslog logging to '/dev/log'. This often means the syslog daemon is not running or '/dev/log' is not accessible: {e}. Falling back to console logging.")
             console_handler = logging.StreamHandler(sys.stderr)
